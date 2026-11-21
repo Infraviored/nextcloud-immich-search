@@ -118,11 +118,21 @@ class SensitiveSharedFilterTest extends TestCase {
 		$root = $this->createMock(IRootFolder::class);
 		$root->method('getUserFolder')->willReturn($userFolder);
 
+		$db = $this->createMock(ImmichDb::class);
+		$pdo = $this->createMock(\PDO::class);
+		$stmt = $this->createMock(\PDOStatement::class);
+		$stmt->method('fetchColumn')->willReturn(42);
+		$pdo->method('query')->willReturn($stmt);
+		$db->method('pdo')->willReturn($pdo);
+
+		$immich = $this->createMock(ImmichClient::class);
+		$immich->method('json')->willReturn(['machineLearning' => ['clip' => ['modelName' => 'ViT-B-32']]]);
+
 		return new SensitiveContent(
 			$config,
 			$prefs,
-			$this->createMock(ImmichDb::class),
-			$this->createMock(ImmichClient::class),
+			$db,
+			$immich,
 			$assets ?? $this->createMock(AssetSearch::class),
 			$root,
 			$this->createMock(IClientService::class),
@@ -408,4 +418,52 @@ class SensitiveSharedFilterTest extends TestCase {
 		// asset-4 from Bob (role: user) is excluded
 		$this->assertSame([2, 1], $trained['learned']);
 	}
+
+	public function testNeedsRebuildDetectsFilterChange(): void {
+		$s = $this->service();
+		$this->files['bob.json'] = json_encode([
+			'filterId' => 'florian',
+			'built' => time(),
+			'signature' => 'ViT-B-32|42',
+			'auto' => [1],
+		]);
+		// Bob is on his own filter now
+		$this->assertSame('bob', $s->filterId('bob'));
+		// But bob.json was built with 'florian', so it must need a rebuild
+		$this->assertTrue($s->needsRebuild('bob'));
+	}
+
+	public function testQueueOtherMembersDoesNotQueueUpToDateMembers(): void {
+		$jobs = $this->createMock(IJobList::class);
+		$jobs->expects($this->never())->method('add');
+
+		$s = $this->service(null, $jobs);
+		$now = time();
+
+		// Tara and filter florian are up to date with matching signature and timestamps
+		$this->files['filters/florian.json'] = json_encode([
+			'id' => 'florian',
+			'owner' => 'florian',
+			'members' => ['florian' => 'owner', 'tara' => 'editor'],
+			'invitations' => [],
+			'terms' => [],
+			'svm' => null,
+			'built' => $now,
+			'signature' => 'ViT-B-32|42',
+			'modelChanged' => $now - 10,
+		]);
+		$this->prefs['tara']['sensitive_filter'] = 'florian';
+		$this->files['tara.json'] = json_encode([
+			'filterId' => 'florian',
+			'built' => $now,
+			'signature' => 'ViT-B-32|42',
+			'auto' => [],
+		]);
+
+		$filter = $s->getFilter('florian');
+		$ref = new \ReflectionMethod(SensitiveContent::class, 'queueOtherMembers');
+		$ref->setAccessible(true);
+		$ref->invoke($s, $filter, 'florian');
+	}
+
 }

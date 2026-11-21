@@ -330,6 +330,7 @@ class SensitiveContent {
 				unset($filter['members'][$memberUid]);
 				if ($this->filterId($memberUid) === $filterId) {
 					$this->prefs->set($memberUid, 'sensitive_filter', $memberUid);
+					unset($this->cache[$memberUid]);
 				}
 				if ($wasRole === 'editor') {
 					$filter['modelChanged'] = time();
@@ -356,6 +357,7 @@ class SensitiveContent {
 			}
 			$this->saveFilter($filterId, $filter);
 			$this->prefs->set($actingUid, 'sensitive_filter', $actingUid);
+			unset($this->cache[$actingUid]);
 		});
 	}
 
@@ -363,6 +365,7 @@ class SensitiveContent {
 		$filterId = trim($filterId);
 		if ($filterId === '' || $filterId === $actingUid) {
 			$this->prefs->set($actingUid, 'sensitive_filter', $actingUid);
+			unset($this->cache[$actingUid]);
 			return;
 		}
 		$filter = $this->getFilter($filterId);
@@ -370,6 +373,7 @@ class SensitiveContent {
 			throw new \DomainException('You are not a member of this filter');
 		}
 		$this->prefs->set($actingUid, 'sensitive_filter', $filterId);
+		unset($this->cache[$actingUid]);
 	}
 
 	public function acceptInvitation(string $actingUid, string $filterId): void {
@@ -389,6 +393,7 @@ class SensitiveContent {
 			$this->removeUserInvitation($actingUid, $filterId);
 			$this->prefs->set($actingUid, 'sensitive_filter', $filterId);
 			$this->prefs->set($actingUid, 'sensitive_enabled', true);
+			unset($this->cache[$actingUid]);
 		});
 	}
 
@@ -419,7 +424,12 @@ class SensitiveContent {
 			$this->removeUserInvitation($memberUid, $filterId);
 			$this->prefs->set($memberUid, 'sensitive_filter', $filterId);
 			$this->prefs->set($memberUid, 'sensitive_enabled', true);
+			unset($this->cache[$memberUid]);
 		});
+	}
+
+	public function invalidateUserCache(string $uid): void {
+		unset($this->cache[$uid]);
 	}
 
 	private function saveUserInvitation(string $targetUid, string $filterId, string $ownerUid, string $role): void {
@@ -784,6 +794,7 @@ class SensitiveContent {
 		$filterId = $this->filterId($uid);
 		$filter = $this->getFilter($filterId);
 		return $data['built'] === 0
+			|| ($data['filterId'] ?? $uid) !== $filterId
 			|| $data['built'] < time() - self::MAX_AGE
 			|| ($data['marksChanged'] ?? 0) > $data['built']
 			|| $data['signature'] !== $this->signature()
@@ -809,11 +820,14 @@ class SensitiveContent {
 
 			// Check if filter model needs training
 			$filter = $this->getFilter($filterId);
-			$this->withFilterLock($filterId, function () use ($filterId, $pdo, $signature, &$filter) {
+			$trained = null;
+			$filterUpdated = false;
+			$this->withFilterLock($filterId, function () use ($filterId, $pdo, $signature, &$filter, &$trained, &$filterUpdated) {
 				$filter = $this->getFilter($filterId);
 				if ($this->filterNeedsTraining($filter, $signature)) {
-					$filter = $this->trainFilter($pdo, $filter, $signature);
+					$filter = $this->trainFilter($pdo, $filter, $signature, $trained);
 					$this->saveFilter($filterId, $filter);
+					$filterUpdated = true;
 				}
 			});
 
@@ -850,9 +864,10 @@ class SensitiveContent {
 			$now = array_flip($auto);
 			$change = ['added' => count(array_diff_key($now, $was)), 'removed' => count(array_diff_key($was, $now))];
 			$userData['change'] = $change;
-			$this->logBuild($uid, $userData, $auto, $byModel, null);
+			$this->logBuild($uid, $userData, $auto, $byModel, $trained);
 
 			$computed = [
+				'filterId' => $filterId,
 				'auto' => $auto,
 				'assets' => $fileAssets,
 				'counts' => $counts,
@@ -875,7 +890,9 @@ class SensitiveContent {
 				$this->save($uid, $current);
 			});
 
-			$this->queueOtherMembers($filter, $uid);
+			if ($filterUpdated) {
+				$this->queueOtherMembers($filter, $uid);
+			}
 		} catch (\Throwable $e) {
 			$this->withLock($uid, function () use ($uid, $e, $buildStart) {
 				$current = $this->get($uid);
@@ -1447,7 +1464,7 @@ class SensitiveContent {
 		return false;
 	}
 
-	private function trainFilter(\PDO $pdo, array $filter, string $signature): array {
+	private function trainFilter(\PDO $pdo, array $filter, string $signature, ?array &$trainedInfo = null): array {
 		$trainingMembers = [];
 		foreach ($filter['members'] as $mUid => $role) {
 			if (in_array($role, ['owner', 'editor'], true)) {
@@ -1492,6 +1509,7 @@ class SensitiveContent {
 		} elseif (($filter['svm']['key'] ?? '') !== $key) {
 			$newMarks = array_diff_key($pooledMarkAssets, $before['scored'] ?? []);
 			$trained = $this->train($pdo, $pooledMarkAssets, $before, $newMarks);
+			$trainedInfo = $trained;
 			$svm = !empty($trained['svm']['w'])
 				? $trained['svm'] + ['key' => $key, 'scored' => array_fill_keys(array_keys($pooledMarkAssets), true)]
 				: null;
@@ -1511,7 +1529,7 @@ class SensitiveContent {
 		$filterId = $filter['id'];
 		foreach (array_keys($filter['members']) as $mUid) {
 			if ($mUid !== $actingUid && $this->isEnabled($mUid) && $this->filterId($mUid) === $filterId) {
-				if (!$this->jobs->has(RebuildSensitive::class, ['uid' => $mUid])) {
+				if ($this->needsRebuild($mUid) && !$this->jobs->has(RebuildSensitive::class, ['uid' => $mUid])) {
 					$this->jobs->add(RebuildSensitive::class, ['uid' => $mUid]);
 				}
 			}
