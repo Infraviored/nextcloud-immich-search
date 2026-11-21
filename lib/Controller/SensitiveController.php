@@ -87,6 +87,8 @@ class SensitiveController extends Controller {
 		}
 		try {
 			$this->sensitive->setTerm($uid, $q, $assetId);
+		} catch (\DomainException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_FORBIDDEN);
 		} catch (\InvalidArgumentException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
 		}
@@ -100,7 +102,13 @@ class SensitiveController extends Controller {
 		if (!$this->sensitive->isEnabled($uid)) {
 			return new JSONResponse(['error' => 'off'], Http::STATUS_CONFLICT);
 		}
-		$this->sensitive->removeTerm($uid, $q);
+		try {
+			$this->sensitive->removeTerm($uid, $q);
+		} catch (\DomainException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_FORBIDDEN);
+		} catch (\InvalidArgumentException $e) {
+			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+		}
 		return $this->rebuilt($uid);
 	}
 
@@ -191,13 +199,14 @@ class SensitiveController extends Controller {
 
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 300)]
-	public function switchFilter(string $filterId = ''): JSONResponse {
+	public function switchFilter(string $filterId = '', string $id = ''): JSONResponse {
 		$actingUid = $this->uid();
 		if (!$this->sensitive->isEnabled($actingUid)) {
 			return new JSONResponse(['error' => 'off'], Http::STATUS_CONFLICT);
 		}
+		$target = $filterId !== '' ? $filterId : $id;
 		try {
-			$this->sensitive->switchFilter($actingUid, $filterId);
+			$this->sensitive->switchFilter($actingUid, $target);
 		} catch (\DomainException $e) {
 			return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_FORBIDDEN);
 		} catch (\InvalidArgumentException $e) {

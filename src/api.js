@@ -344,7 +344,7 @@ export async function leaveSensitiveFilter() {
 }
 
 export async function switchSensitiveFilter(id) {
-	return (await axios.post(url('/api/sensitive/filter/switch'), { id })).data
+	return (await axios.post(url('/api/sensitive/filter/switch'), { filterId: id, id })).data
 }
 
 export async function acceptSensitiveInvitation(id) {

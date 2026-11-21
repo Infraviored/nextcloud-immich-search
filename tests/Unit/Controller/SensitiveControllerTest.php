@@ -167,4 +167,35 @@ class SensitiveControllerTest extends TestCase {
 		$res = $this->controller()->declineInvitation('florian');
 		$this->assertSame(Http::STATUS_OK, $res->getStatus());
 	}
+
+	public function testSetTermRejectsNonEditorWithForbidden(): void {
+		$this->sensitive->method('isEnabled')->with('alice')->willReturn(true);
+		$this->sensitive->method('setTerm')
+			->with('alice', 'beach', '11111111-1111-4111-8111-111111111111')
+			->willThrowException(new \DomainException('Not allowed to edit terms of this filter'));
+
+		$res = $this->controller()->setTerm('beach', '11111111-1111-4111-8111-111111111111');
+		$this->assertSame(Http::STATUS_FORBIDDEN, $res->getStatus());
+	}
+
+	public function testRemoveTermRejectsNonEditorWithForbidden(): void {
+		$this->sensitive->method('isEnabled')->with('alice')->willReturn(true);
+		$this->sensitive->method('removeTerm')
+			->with('alice', 'beach')
+			->willThrowException(new \DomainException('Not allowed to edit terms of this filter'));
+
+		$res = $this->controller()->removeTerm('beach');
+		$this->assertSame(Http::STATUS_FORBIDDEN, $res->getStatus());
+	}
+
+	public function testSwitchFilterSupportsIdFallback(): void {
+		$this->sensitive->method('isEnabled')->with('alice')->willReturn(true);
+		$this->sensitive->expects($this->once())
+			->method('switchFilter')
+			->with('alice', 'target-filter');
+		$this->sensitive->method('status')->with('alice')->willReturn(['filter' => ['id' => 'target-filter']]);
+
+		$res = $this->controller()->switchFilter('', 'target-filter');
+		$this->assertSame(Http::STATUS_OK, $res->getStatus());
+	}
 }
