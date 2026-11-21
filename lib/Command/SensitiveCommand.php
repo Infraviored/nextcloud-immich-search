@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Glimpse\Command;
 
 use OCA\Glimpse\Service\SensitiveContent;
+use OCP\IUserManager;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
@@ -20,6 +21,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 class SensitiveCommand extends Command {
 	public function __construct(
 		private SensitiveContent $sensitive,
+		private ?IUserManager $userManager = null,
 	) {
 		parent::__construct();
 	}
@@ -40,6 +42,20 @@ class SensitiveCommand extends Command {
 			$role = (string)$input->getOption('role') ?: 'editor';
 			if ($owner === '' || $member === '') {
 				$output->writeln('<error>Usage: occ glimpse:sensitive share <owner> <member> [--role=editor]</error>');
+				return self::FAILURE;
+			}
+			if ($this->userManager !== null) {
+				if ($this->userManager->get($owner) === null) {
+					$output->writeln('<error>Owner user not found: ' . $owner . '</error>');
+					return self::FAILURE;
+				}
+				if ($this->userManager->get($member) === null) {
+					$output->writeln('<error>Member user not found: ' . $member . '</error>');
+					return self::FAILURE;
+				}
+			}
+			if ($owner === $member) {
+				$output->writeln('<error>Owner and member must be different users</error>');
 				return self::FAILURE;
 			}
 			try {

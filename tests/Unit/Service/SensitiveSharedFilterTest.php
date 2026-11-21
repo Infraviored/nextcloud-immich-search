@@ -466,4 +466,22 @@ class SensitiveSharedFilterTest extends TestCase {
 		$ref->invoke($s, $filter, 'florian');
 	}
 
+	public function testSensitiveCommandShareValidatesUsers(): void {
+		$s = $this->service();
+		$um = $this->mockUserManager();
+		$cmd = new SensitiveCommand($s, $um);
+		$tester = new CommandTester($cmd);
+
+		$tester->execute(['user' => ['share', 'nonexistent', 'tara']]);
+		$this->assertSame(1, $tester->getStatusCode());
+		$this->assertStringContainsString('Owner user not found: nonexistent', $tester->getDisplay());
+
+		$tester->execute(['user' => ['share', 'florian', 'nonexistent']]);
+		$this->assertSame(1, $tester->getStatusCode());
+		$this->assertStringContainsString('Member user not found: nonexistent', $tester->getDisplay());
+
+		$tester->execute(['user' => ['share', 'florian', 'florian']]);
+		$this->assertSame(1, $tester->getStatusCode());
+		$this->assertStringContainsString('Owner and member must be different users', $tester->getDisplay());
+	}
 }
