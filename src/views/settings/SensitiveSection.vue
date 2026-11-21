@@ -48,6 +48,7 @@
 						{{ term.stale ? t('made with another search model, set it again') : n('{count} picture', '{count} pictures', term.count, { count: term.count }) }}
 					</span>
 					<NcButton
+						v-if="canEditTerms"
 						variant="tertiary"
 						:aria-label="t('Remove “{q}”', { q: term.q })"
 						@click="removeTerm(term.q)">
@@ -246,6 +247,10 @@ const roleOptions = [
 
 const isOwner = computed(() => status.value?.filter?.role === 'owner')
 const canLeaveOrSwitch = computed(() => !!status.value?.filter && !isOwner.value)
+const canEditTerms = computed(() => {
+	const role = status.value?.filter?.role
+	return !role || role === 'owner' || role === 'editor'
+})
 
 const filterHeadline = computed(() => formatFilterHeadline(status.value?.filter))
 const filterDescription = computed(() => formatFilterDescription(status.value?.filter))
