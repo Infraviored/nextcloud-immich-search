@@ -62,6 +62,13 @@ class PrefsController extends Controller {
 			&& $this->prefs->get($uid, 'private_password') && !$this->passwordConfirmed()) {
 			return new JSONResponse(['error' => 'password'], Http::STATUS_FORBIDDEN);
 		}
+		if (array_key_exists('sensitive_filter', $prefs)) {
+			$targetFilter = trim((string)$prefs['sensitive_filter']);
+			if ($targetFilter !== '' && $targetFilter !== $uid && $this->sensitive->roleInFilter($uid, $targetFilter) === 'none') {
+				return new JSONResponse(['error' => 'not a member of this filter'], Http::STATUS_FORBIDDEN);
+			}
+			$this->sensitive->invalidateUserCache($uid);
+		}
 		try {
 			$this->prefs->setAll($uid, $prefs);
 		} catch (\InvalidArgumentException $e) {
