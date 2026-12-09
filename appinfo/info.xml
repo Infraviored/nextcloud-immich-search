@@ -3,60 +3,51 @@
 	  xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
 	<id>glimpse</id>
 	<name>Glimpse</name>
-	<summary>Find photos by what is in them: content and face search, timeline, map and people, powered by Immich</summary>
+	<summary>Search Nextcloud photos and videos by content ("dog on beach"), similar images, and timeline — powered by Immich</summary>
+	<summary lang="de">Nextcloud-Fotos &amp; Videos nach Inhalt ("Hund am Strand"), ähnlichen Bildern &amp; Zeitleiste durchsuchen – mit Immich</summary>
 	<description><![CDATA[
-**Find any photo in your Nextcloud by what is in it.** Type "dog in the snow", "birthday cake"
-or a person's name, and Glimpse finds the picture, among the files you already keep in
-Nextcloud. The image understanding (CLIP), face recognition, memories and duplicate detection
-come from a self-hosted [Immich](https://immich.app) that indexes your Nextcloud files
-read-only. Nextcloud still decides who sees what.
+**Photo and video search for Nextcloud, powered by Immich's machine learning — with Nextcloud permissions enforced.**
 
-### Search
-- **By content**: describe the picture, results are ranked by meaning, not by file names or tags.
-- **Inside videos**: finds moments in videos by what is in them, jumping straight to the scene.
-- **By person**, or both at once: "Alex beach" finds Alex's beach pictures.
-- Filter by tag, photos or videos; "More like this" for any picture.
-- Also in Nextcloud's own search bar and in the Nextcloud mobile apps.
+Type **"dog on beach"**, **"birthday cake"**, or a person's name and find the picture among the files you already keep in Nextcloud. [Immich](https://immich.app) indexes your Nextcloud files read-only under one service account, while Nextcloud still decides who sees every photo, thumbnail, face, and map marker.
 
-### Browse
-- **Timeline** in year bands with a year rail, "On this day" and "Back to today".
-- **Map** of geotagged pictures (tiles proxied by your server).
-- **Folders** as galleries, **duplicates** with Immich's suggestion of what to keep.
+### What it does
+- **Search by content & similar images**: describe what is in a picture (CLIP semantic search) or use **More like this** on any photo.
+- **Search inside videos**: extracts video stills with `ffmpeg` so text search jumps straight to the matching scene.
+- **People & faces**: name, merge, hide, and favorite people; combine names with words (e.g. `"Alex beach"`). Faces are cropped only from pictures the viewer may open.
+- **Timeline, map, folders & duplicates**: year-banded timeline with year rail and "On this day", OpenStreetMap view (server-proxied tiles), folder galleries, and Immich duplicate suggestions.
+- **Sort in bulk & Private area**: multi-select to move/copy (with undo), tag, favorite, add to a Photos album, download as ZIP, or delete; password-unlocked private folders/people/photos hidden from global search and dashboard.
+- **Optional sensitive-content filter**: recognises nudity locally from Immich's embeddings so you can mark, hide, or review sensitive pictures.
+- **Android companion app**: native app with timeline, search, people, and folders — [Download Android APK](https://github.com/Infraviored/glimpse-android/releases/latest) ([GitHub](https://github.com/Infraviored/glimpse-android)).
 
-### People
-Name, merge, hide and favorite people; assign single faces or correct many at once; "Label
-people" names them in a row. Faces are cut only from pictures the viewer may open.
+### What it needs & how it connects
+1. A running self-hosted **Immich** instance with its **machine-learning** service enabled.
+2. **Read-only mount** of your Nextcloud user data directory into the Immich container (e.g. `/mnt/nextcloud/{user}/`).
+3. **Connect in Nextcloud**: open *Administration settings → Glimpse* (or run `occ glimpse:configure`) and enter your Immich URL, an Immich API key (`all` permission), and the path pattern, then create per-user libraries under *Settings → What gets indexed*.
+4. Nextcloud **cron** for background jobs, and **ffmpeg** on the Nextcloud server for search inside videos.
 
-### Viewer
-Below an open picture, as in the Android app: share, favorite, similar, delete, and an info
-sheet with date, the people in it, its folder, download, move, copy, album and tag.
+Full setup guide: [README](https://github.com/Infraviored/nextcloud-immich-search#install).
+	]]></description>
+	<description lang="de"><![CDATA[
+**Foto- und Videosuche für Nextcloud mit Immich-KI – volle Kontrolle über Nextcloud-Berechtigungen.**
 
-### Sort in bulk
-Select many (long-press on touch), then move or copy into folders with undo, tag, favorite, add to
-a Photos album and share it, download as ZIP, or delete.
+Suche nach **"Hund am Strand"**, **"Geburtstagstorte"** oder einem Personennamen und finde Bilder direkt in deinen bestehenden Nextcloud-Dateien. [Immich](https://immich.app) indiziert deine Nextcloud-Dateien schreibgeschützt über ein Dienstkonto, während Nextcloud weiterhin entscheidet, wer welches Foto, Vorschaubild, Gesicht oder Kartenmarker sehen darf.
 
-### Private area
-Folders, people and single pictures that only appear after unlocking with your password, and
-never in the global search or on the dashboard.
+### Funktionen
+- **Inhaltssuche & ähnliche Bilder**: Beschreibe, was auf dem Bild zu sehen ist (CLIP-Suche), oder finde mit **Ähnliche Bilder** passende Fotos.
+- **Suche in Videos**: Extrahiert Standbilder per `ffmpeg`, sodass die Textsuche direkt zur passenden Videoszene springt.
+- **Personen & Gesichter**: Personen benennen, zusammenführen, ausblenden und favorisieren; Namen mit Begriffen kombinieren (z. B. `"Alex Strand"`).
+- **Zeitleiste, Karte, Ordner & Duplikate**: Jahres-Zeitleiste mit Jahresleiste und „An diesem Tag“, OpenStreetMap-Karte (Tiles über deinen Server), Ordner-Galerien und Duplikat-Vorschläge.
+- **Stapelverarbeitung & Privater Bereich**: Mehrfachauswahl zum Verschieben/Kopieren (mit Rückgängig), Taggen, Favorisieren, für Alben, ZIP-Download oder Löschen; passwortgeschützter privater Bereich.
+- **Optionaler Filter für sensible Inhalte**: Erkennt Nacktheit lokal anhand von Immich-Embeddings zum Markieren, Ausblenden oder Überprüfen.
+- **Android-App**: Native Begleit-App mit Zeitleiste, Suche, Personen und Ordnern – [Android-APK herunterladen](https://github.com/Infraviored/glimpse-android/releases/latest) ([GitHub](https://github.com/Infraviored/glimpse-android)).
 
-### Sensitive pictures (optional)
-Off unless the admin allows it and you turn it on: recognises nudity from what Immich already
-knows, marks it on the tiles, and lets you hide it or see only it. You correct it with one tap
-and it learns from that.
+### Voraussetzungen & Einrichtung
+1. Eine laufende, selbst gehostete **Immich**-Instanz mit aktivem **Machine-Learning**-Dienst.
+2. **Schreibgeschützter Mount** des Nextcloud-Datenverzeichnisses im Immich-Container (z. B. `/mnt/nextcloud/{user}/`).
+3. **In Nextcloud verbinden**: Unter *Administrationseinstellungen → Glimpse* (oder per `occ glimpse:configure`) Immich-URL, API-Schlüssel (`all`-Berechtigung) und Pfadmuster eintragen und anschließend die Bibliotheken pro Benutzer anlegen.
+4. Nextcloud-**Cron** für Hintergrundjobs sowie **ffmpeg** auf dem Nextcloud-Server für die Videosuche.
 
-### Nextcloud permissions decide
-One shared index, but every user only ever sees files they can open in Nextcloud: their own and
-those shared with them. Thumbnails, faces, map markers, memories and duplicates are checked the
-same way.
-
-### Everywhere in Nextcloud
-A "Similar pictures" action and a "People" tab in Files, an "On this day" dashboard widget, and
-a native [Android app](https://github.com/Infraviored/glimpse-android).
-
-**Requirements:** a self-hosted Immich with its machine-learning service, read-only access for
-Immich to the Nextcloud data directory, Nextcloud cron, and ffmpeg on the Nextcloud server (for
-search inside videos). Setup guide:
-[README](https://github.com/Infraviored/nextcloud-immich-search#install).
+Vollständige Anleitung: [README](https://github.com/Infraviored/nextcloud-immich-search#install).
 	]]></description>
 	<version>4.13.3</version>
 	<licence>AGPL-3.0-or-later</licence>
