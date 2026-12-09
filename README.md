@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/search.png" alt="Glimpse search results" width="100%">
+  <img src="docs/screenshots/hero.png" alt="Glimpse: search results for 'astronaut floating in space' on the desktop and 'snowy mountains under a blue sky' on a phone" width="100%">
 </p>
 
 ---

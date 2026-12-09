@@ -28,7 +28,7 @@ Type **"dog on beach"**, **"birthday cake"**, or a person's name and find the pi
 Full setup guide: [README](https://github.com/Infraviored/nextcloud-immich-search#install).
 	]]></description>
 	<description lang="de"><![CDATA[
-**Foto- und Videosuche für Nextcloud mit Immich-KI – volle Kontrolle über Nextcloud-Berechtigungen.**
+**Foto- und Videosuche für Nextcloud mit der KI deines Immich. Wer was sehen darf, entscheidet weiter Nextcloud.**
 
 Suche nach **"Hund am Strand"**, **"Geburtstagstorte"** oder einem Personennamen und finde Bilder direkt in deinen bestehenden Nextcloud-Dateien. [Immich](https://immich.app) indiziert deine Nextcloud-Dateien schreibgeschützt über ein Dienstkonto, während Nextcloud weiterhin entscheidet, wer welches Foto, Vorschaubild, Gesicht oder Kartenmarker sehen darf.
 
