@@ -1,13 +1,14 @@
-<p align="center">
-  <img src="docs/screenshots/hero.png" alt="Glimpse: search results for 'astronaut floating in space' on the desktop and 'snowy mountains under a blue sky' on a phone" width="100%">
-</p>
+<p align="center"><img src="img/app-color.svg" alt="Glimpse" width="84"></p>
 
 <h1 align="center">Glimpse</h1>
 
 <p align="center">
-  <b>Find any photo in your Nextcloud by what is in it.</b><br>
-  Type "dog in the snow" or a person's name, browse a timeline, a map and your folders.<br>
-  The understanding comes from your own <a href="https://immich.app">Immich</a>; who sees what is decided by Nextcloud.
+  <b>Search your Nextcloud photos and videos by what is in them, powered by your own <a href="https://immich.app">Immich</a> while Nextcloud enforces permissions.</b>
+</p>
+
+<p align="center">
+  <a href="https://apps.nextcloud.com/apps/glimpse"><b>Install on your Nextcloud</b></a> ·
+  <a href="https://github.com/Infraviored/glimpse-android/releases/latest"><b>Android app</b></a>
 </p>
 
 <p align="center">
@@ -18,13 +19,13 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-6a3fd8"></a>
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/hero.png" alt="Glimpse: search results for 'astronaut floating in space' on the desktop and 'snowy mountains under a blue sky' on a phone" width="100%">
+</p>
+
 ---
 
-Nextcloud keeps your photos, but finding one means remembering the folder. Immich understands
-pictures (what is in them, who is in them) but wants to own your library and has its own
-accounts. **Glimpse puts Immich's understanding on top of the files you already have in
-Nextcloud.** Immich indexes them read-only. Glimpse adds the interface, Nextcloud's search
-integration and the permission checks.
+Immich understands pictures (what is in them, who is in them) but expects to own your library with its own accounts. **Glimpse puts Immich's understanding on top of the files you already keep in Nextcloud.** Immich indexes them read-only under one service account, while Glimpse provides the gallery UI, Nextcloud search integration, and permission checks.
 
 ## What it does
 
