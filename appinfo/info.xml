@@ -49,7 +49,7 @@ Suche nach **"Hund am Strand"**, **"Geburtstagstorte"** oder einem Personennamen
 
 Vollständige Anleitung: [README](https://github.com/Infraviored/nextcloud-immich-search#install).
 	]]></description>
-	<version>4.13.3</version>
+	<version>4.14.0</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author>Florian Schneider</author>
 	<namespace>Glimpse</namespace>
@@ -83,6 +83,7 @@ Vollständige Anleitung: [README](https://github.com/Infraviored/nextcloud-immic
 	<repair-steps>
 		<post-migration>
 			<step>OCA\Glimpse\Migration\DropPrunedPatterns</step>
+			<step>OCA\Glimpse\Migration\MigrateSensitiveFilters</step>
 		</post-migration>
 	</repair-steps>
 	<commands>
@@ -90,6 +91,7 @@ Vollständige Anleitung: [README](https://github.com/Infraviored/nextcloud-immic
 		<command>OCA\Glimpse\Command\PeopleIndexCommand</command>
 		<command>OCA\Glimpse\Command\PruneCommand</command>
 		<command>OCA\Glimpse\Command\SensitiveCommand</command>
+		<command>OCA\Glimpse\Command\SensitiveShareCommand</command>
 		<command>OCA\Glimpse\Command\VideoScenesCommand</command>
 	</commands>
 	<settings>
