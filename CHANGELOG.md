@@ -3,6 +3,27 @@
 All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/), versions follow
 `appinfo/info.xml`.
 
+## [4.15.0] - 2026-12-23
+
+### Added
+- Search can be narrowed by date, place and your Nextcloud favorites, and ordered by color, with a
+  slider between description and color. The filters stay in the address, so reload and back work.
+- Viewer: open the picture in Nextcloud, see its details (size, camera, place …), show its day in the
+  timeline or its spot on the map.
+- Folders open in Nextcloud, and after deleting there is a link to the trash bin.
+
+### Changed
+- *Share* no longer creates a public link right away: it asks first, and an existing link can be
+  copied or deleted.
+- *Favorite* in the viewer shows the real state and can be taken back.
+- Duplicates ask before deleting or dismissing.
+- An empty search names the active filters and can remove them; a failed one offers *Try again*.
+
+### Fixed
+- Escape closes dialogs also from a text field, and the folder picker has *Cancel*.
+- *Delete* in the viewer was cut off on narrow phones.
+- Error while scrolling a person's page; an unknown person is now "not found" instead of a server error.
+
 ## [4.14.2] - 2026-12-23
 
 ### Fixed
