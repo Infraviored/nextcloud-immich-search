@@ -30,7 +30,7 @@ const app = origin + '/apps/glimpse'
 const out = resolve(OUT)
 const authHeader = 'Basic ' + Buffer.from(`${NC_USER}:${NC_PASS}`).toString('base64')
 const SIZES = { desktop: { width: 1400, height: 900 }, phone: { width: 390, height: 844 } }
-const PARALLEL = 3
+const PARALLEL = 4
 
 /** Methods that only read. Every other request is aborted … */
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PROPFIND', 'REPORT', 'SEARCH'])
@@ -50,10 +50,21 @@ async function api(path) {
 }
 
 const prefs = await api('prefs')
-const [people, pictures, videos] = await Promise.all([api('people'), api('search?q=photo'), api('search?type=VIDEO')])
+const [people, latest, videos] = await Promise.all([api('people'), api('timeline'), api('search?q=video&type=VIDEO')])
 const persons = (people?.people ?? []).filter((p) => p.name).toSorted((a, b) => b.count - a.count)
-const items = pictures?.items ?? []
+/** Pictures to build made-up states from */
+const items = (latest?.items ?? []).filter((i) => i.type === 'IMAGE')
 const video = videos?.items?.[0] ?? null
+/** A search whose first page is well filled: a vague one can start with empty pages */
+async function findQuery() {
+	for (const q of ['astronaut', 'mountain', 'beach', 'city']) {
+		if ((await api('search?q=' + q))?.items?.length >= 10) {
+			return q
+		}
+	}
+	return 'photo'
+}
+const query = await findQuery()
 /** A folder that holds pictures, looked for breadth first. */
 async function findFolder() {
 	const queue = ['/']
@@ -79,6 +90,7 @@ warnings.forEach((w) => console.warn('WARNING: ' + w))
 
 const records = []
 const missing = []
+const started = Date.now()
 /** Things noticed while operating the page. */
 const notes = new Set()
 
@@ -99,11 +111,14 @@ async function settle(page, pause = 350) {
 				const r = el.getBoundingClientRect()
 				return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth
 			}
-			return [...document.querySelectorAll('img')].filter(seen).every((i) => i.complete)
-				&& ![...document.querySelectorAll('.loading-icon, .icon-loading, .vs__spinner')].some((el) => seen(el) && window.getComputedStyle(el).opacity !== '0')
-		}, null, { timeout: 12000, polling: 200 })
+			// With a dialog open, what still loads behind it does not matter
+			const top = [...document.querySelectorAll('.modal-mask')].filter(seen).at(-1) ?? document
+			return [...top.querySelectorAll('img')].filter(seen).every((i) => i.complete)
+				&& [...top.querySelectorAll('video')].filter(seen).every((v) => v.readyState >= 2)
+				&& ![...top.querySelectorAll('.loading-icon, .icon-loading, .vs__spinner')].some((el) => seen(el) && window.getComputedStyle(el).opacity !== '0')
+		}, null, { timeout: 8000, polling: 200 })
 	} catch {
-		return 'still loading after 12 s'
+		return 'still loading after 8 s'
 	}
 	await page.waitForTimeout(150)
 	return ''
@@ -161,8 +176,9 @@ class Shooter {
 			}
 			await this.page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {})
 			await settle(this.page)
-			// A network interface coming or going on this machine kills requests: load once more
-			if (!this.problems.some((p) => p.includes('ERR_NETWORK_CHANGED'))) {
+			// A network interface coming or going on this machine, or a busy server, can kill
+			// requests for the page's own files: load once more
+			if (!this.problems.some((p) => p.includes('ERR_NETWORK_CHANGED') || /ERR_FAILED\): GET \S+\.m?js/.test(p))) {
 				break
 			}
 			await this.page.waitForTimeout(3000)
@@ -185,6 +201,7 @@ class Shooter {
 			problems.push(`broken image(s): ${[...new Set(broken)].join(' , ')}`)
 		}
 		const url = new URL(this.page.url())
+		console.log(file, Math.round((Date.now() - started) / 1000) + ' s')
 		records.push({ file, device: this.device, route: url.pathname.replace('/index.php', '') + url.search, how: [...this.trail, how].filter(Boolean).join(' → '), problems })
 	}
 
@@ -334,6 +351,33 @@ async function errorState(s, state, api, path) {
 async function viewer(s, prefix) {
 	await s.page.locator('.tile__open').first().click()
 	await s.page.locator('.viewer-bar').waitFor({ timeout: 15000 })
+	if (prefix === 'open' && s.area === 'viewer-video') {
+		// The bar comes before the player, and a video starts on blank frames: show one from the middle
+		await s.page.waitForFunction(() => [...document.querySelectorAll('.modal-mask.viewer video')].some((v) => v.getBoundingClientRect().width > 0 && v.readyState >= 2), null, { timeout: 20000 })
+			.then(() => s.page.evaluate(() => new Promise((resolve, reject) => {
+				const v = [...document.querySelectorAll('.modal-mask.viewer video')].find((el) => el.getBoundingClientRect().width > 0)
+				// The player's poster stays on top until the video runs, so let it run for a moment
+				// Count frames that were really drawn: on a busy machine that takes a while
+				let frames = 0
+				const drawn = () => {
+					if (++frames < 30) {
+						v.requestVideoFrameCallback(drawn)
+						return
+					}
+					v.pause()
+					resolve()
+				}
+				v.addEventListener('seeked', () => {
+					v.requestVideoFrameCallback(drawn)
+					v.play().catch(reject)
+				}, { once: true })
+				setTimeout(reject, 20000)
+				v.muted = true
+				v.pause()
+				v.currentTime = v.duration / 2
+			})))
+			.catch(() => s.problems.push('no video frame was drawn within 20 s'))
+	}
 	await s.page.waitForTimeout(800)
 	await s.shot(prefix, 'clicked a tile')
 	const info = () => s.page.locator('.viewer-bar__action').filter({ hasText: s.t('Info') }).click()
@@ -382,7 +426,7 @@ const scenarios = [
 		})
 	}],
 	[2, 'results', async (s) => {
-		await s.open('/?q=photo')
+		await s.open('/?q=' + query)
 		await s.shot('list')
 		if (s.device === 'desktop') {
 			await s.step('tile-hover', 'pointer on the first tile', () => s.page.locator('.tile').first().hover())
@@ -390,7 +434,7 @@ const scenarios = [
 		if (await s.step('select-one', 'clicked the circle on a tile (phone: long press does the same)', () => s.selectTile(0))) {
 			await s.selectionMenu('one')
 		}
-		await s.open('/?q=photo')
+		await s.open('/?q=' + query)
 		if (await s.page.locator('.tile').count() < 3) {
 			s.miss('select-several', 'fewer than 3 results')
 		} else if (await s.step('select-several', 'clicked the circles of three tiles', async () => {
@@ -404,7 +448,7 @@ const scenarios = [
 	}],
 	[3, 'recent-folders', async (s) => {
 		await s.page.addInitScript(() => window.localStorage.setItem('glimpse.recentTargets', JSON.stringify(['/Travel/Japan', '/Pets'])))
-		await s.open('/?q=photo', 'recent folders preset in the browser; opened')
+		await s.open('/?q=' + query, 'recent folders preset in the browser; opened')
 		await s.step('menu', 'selected a tile, opened the arrow next to "Move"', async () => {
 			await s.selectTile(0)
 			await s.page.locator(`button[aria-label="${s.t('Recent folders')}"]`).click()
@@ -412,7 +456,7 @@ const scenarios = [
 		})
 	}],
 	[4, 'filter', async (s) => {
-		await s.open('/?q=photo')
+		await s.open('/?q=' + query)
 		await s.step('photos', 'chip "Photos"', () => s.page.locator('.chip').nth(1).click())
 		await s.step('videos', 'chip "Videos"', () => s.page.locator('.chip').nth(2).click())
 		if (persons[0]) {
@@ -427,10 +471,10 @@ const scenarios = [
 		await fake(s, 'search', 200, { items: [], nextPage: null, person: null })
 		await s.step('nothing-found', 'simulated: the search returns nothing', () => s.open('/?q=purple+giraffe'))
 		await s.page.unrouteAll({ behavior: 'ignoreErrors' })
-		await errorState(s, 'error-502', 'search', '/?q=photo')
+		await errorState(s, 'error-502', 'search', '/?q=' + query)
 		await s.page.route((url) => url.pathname.endsWith('/api/search'), () => {})
 		await s.step('loading', 'simulated: the search never answers', async () => {
-			await s.page.goto(app + '/?q=photo')
+			await s.page.goto(app + '/?q=' + query)
 			await s.page.locator('.search__more .loading-icon').waitFor()
 		})
 		await s.page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -442,7 +486,7 @@ const scenarios = [
 		await s.step('not-set-up', 'simulated: app not connected to Immich', () => s.open('/'))
 	}],
 	[6, 'viewer-photo', async (s) => {
-		await s.open(pictureFolder ? '/folders?path=' + encodeURIComponent(pictureFolder) : '/?q=photo')
+		await s.open(pictureFolder ? '/folders?path=' + encodeURIComponent(pictureFolder) : '/?q=' + query)
 		await viewer(s, 'open').catch((e) => s.miss('open', e.message.split('\n')[0]))
 	}],
 	[7, 'viewer-video', async (s) => {
@@ -676,15 +720,35 @@ async function runDevice(browser, device) {
 	await Promise.all(Array.from({ length: PARALLEL }, async () => {
 		for (let next = queue.shift(); next; next = queue.shift()) {
 			const [num, area, run] = next
-			const s = new Shooter(await ctx.newPage(), device, area, num, lang)
-			const started = Date.now()
-			try {
-				await run(s)
-			} catch (e) {
-				s.miss('rest', 'scenario stopped: ' + e.message.split('\n').slice(0, 2).join(' ').slice(0, 220))
+			const mine = (r) => r.device === device && r.file.includes(`-${area}-`)
+			const begun = Date.now()
+			// A network interface coming or going on this machine kills requests: do that area again, once
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const before = missing.length
+				const s = new Shooter(await ctx.newPage(), device, area, num, lang)
+				try {
+					await run(s)
+				} catch (e) {
+					s.miss('rest', 'scenario stopped: ' + e.message.split('\n').slice(0, 2).join(' ').slice(0, 220))
+				}
+				await s.page.close()
+				if (attempt || !records.some((r) => mine(r) && r.problems.some((p) => p.includes('ERR_NETWORK_CHANGED')))) {
+					break
+				}
+				for (let i = records.length - 1; i >= 0; i--) {
+					if (mine(records[i])) {
+						rmSync(join(out, records[i].file))
+						records.splice(i, 1)
+					}
+				}
+				for (let i = missing.length - 1; i >= before; i--) {
+					if (missing[i].device === device && missing[i].state.startsWith(area + '-')) {
+						missing.splice(i, 1)
+					}
+				}
+				console.log(device, area, 'again after a network change')
 			}
-			console.log(device, area, Math.round((Date.now() - started) / 1000) + ' s')
-			await s.page.close()
+			console.log(device, area, 'done after', Math.round((Date.now() - begun) / 1000) + ' s')
 		}
 	}))
 	await ctx.close()
@@ -692,7 +756,6 @@ async function runDevice(browser, device) {
 
 const cell = (s) => String(s).replaceAll('|', '\\|')
 
-const started = Date.now()
 const browser = await chromium.launch()
 await Promise.all(Object.keys(SIZES).filter((d) => !DEVICE || d === DEVICE).map((d) => runDevice(browser, d)))
 await browser.close()
