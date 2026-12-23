@@ -192,6 +192,35 @@ class AssetSearchTest extends TestCase {
 		$this->assertTrue($this->search->maySee('alice', self::STILL), 'its thumbnail may be shown');
 	}
 
+	public function testVideoSearchFindsScenesAndDropsPhotos(): void {
+		$body = null;
+		$this->immich->method('json')->willReturnCallback(function ($m, $e, $b = null) use (&$body) {
+			if ($m === 'GET') {
+				return $this->asset(self::VIDEO, '/mnt/nextcloud/alice/Photos/beach.jpg', ['type' => 'VIDEO']);
+			}
+			$body = $b;
+			return ['assets' => ['items' => [
+				$this->asset('a2', '/mnt/nextcloud/alice/Private/secret.jpg'),
+				$this->still(self::STILL, self::VIDEO, 30500),
+			], 'nextPage' => null]];
+		});
+		$res = $this->search->search('alice', 'baby watches tv', 1, 60, '', 'VIDEO');
+		$this->assertArrayNotHasKey('type', $body, 'Immich would leave the stills out');
+		$this->assertSame([10], array_column($res['items'], 'fileId'));
+		$this->assertSame(30.5, $res['items'][0]['at']);
+	}
+
+	public function testPhotoSearchLeavesOutStills(): void {
+		$body = null;
+		$this->immich->method('json')->willReturnCallback(function ($m, $e, $b = null) use (&$body) {
+			$body = $b;
+			return ['assets' => ['items' => [], 'nextPage' => null]];
+		});
+		$this->search->search('alice', 'beach', 1, 60, '', 'IMAGE');
+		$this->assertSame('IMAGE', $body['type']);
+		$this->assertSame('timeline', $body['visibility']);
+	}
+
 	public function testStillsStayOutOfEverythingButSearches(): void {
 		$this->immichWithVideo([]);
 		$this->assertNull($this->search->visibleItem('alice', $this->still(self::STILL, self::VIDEO, 1000)));

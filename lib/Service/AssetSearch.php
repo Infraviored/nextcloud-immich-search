@@ -43,6 +43,8 @@ class AssetSearch {
 	/** With a tag filter, which keeps only a few hits: Immich page size and pages per call. */
 	private const FILTERED_PAGE_SIZE = 500;
 	private const MAX_PAGES_PER_CALL_FILTERED = 10;
+	/** Searching videos: the photos among the hits are dropped, so ask for more at a time. */
+	private const VIDEO_PAGE_SIZE = 200;
 	/** Owner lookups kept in memory, enough for one person's pictures in PeopleIndex. */
 	private const OWNER_MEMO = 5000;
 	/** Share types that can bring someone else's file into a user's tree. */
@@ -102,7 +104,7 @@ class AssetSearch {
 	 *                                                   does not get a string of empty pages.
 	 */
 	public function search(string $uid, string $q, int $page, int $size, string $person = '', string $type = '', string $similar = '', ?array $onlyFiles = null, int $seen = 0): array {
-		return $this->collect($uid, $page, $size, fn (int $p, int $s) => $this->immichPage($q, $p, $s, $person, $type, $similar), $similar, $onlyFiles, true, $seen);
+		return $this->collect($uid, $page, $size, fn (int $p, int $s) => $this->immichPage($q, $p, $s, $person, $type, $similar), $similar, $onlyFiles, true, $seen, $this->scenesToo($q, $type, $similar) ? self::VIDEO_PAGE_SIZE : null);
 	}
 
 	/**
@@ -296,8 +298,9 @@ class AssetSearch {
 	 * @param callable(int $page, int $size): array $fetch returns Immich's "assets" block
 	 * @param ?array<int, true> $onlyFiles keep only these file ids, null for all
 	 * @param bool $stills a still taken from a video stands for the video (searches only)
+	 * @param ?int $pageSize Immich page size if not $size; the same on every call, see $fetchSize
 	 */
-	private function collect(string $uid, int $page, int $size, callable $fetch, string $skipId = '', ?array $onlyFiles = null, bool $stills = false, int $shown = 0): array {
+	private function collect(string $uid, int $page, int $size, callable $fetch, string $skipId = '', ?array $onlyFiles = null, bool $stills = false, int $shown = 0, ?int $pageSize = null): array {
 		$size = max(1, min(200, $size));
 		$items = [];
 		$next = max(1, $page);
@@ -306,7 +309,7 @@ class AssetSearch {
 		}
 		$maxPages = $onlyFiles === null ? self::MAX_PAGES_PER_CALL : self::MAX_PAGES_PER_CALL_FILTERED;
 		// The cursor is an Immich page, so a filtered search keeps its page size on every call
-		$fetchSize = $onlyFiles === null ? $size : self::FILTERED_PAGE_SIZE;
+		$fetchSize = $onlyFiles === null ? ($pageSize ?? $size) : self::FILTERED_PAGE_SIZE;
 		$want = $onlyFiles === null ? intdiv($size + 1, 2) : $size;
 		// A video found by several of its stills (or by its own) is listed once, at its best place
 		$seen = [];
@@ -416,10 +419,22 @@ class AssetSearch {
 		return $people;
 	}
 
+	/**
+	 * Ranked search for videos only. What happens in a video is found by its stills, which are
+	 * images to Immich: its own type filter would leave only each video's preview picture.
+	 */
+	private function scenesToo(string $q, string $type, string $similar): bool {
+		return $type === 'VIDEO' && ($q !== '' || preg_match(self::UUID, $similar) === 1);
+	}
+
 	private function immichPage(string $q, int $page, int $size, string $person, string $type, string $similar = ''): array {
 		$body = ['page' => $page, 'size' => $size];
-		if (in_array($type, self::TYPES, true)) {
+		$scenes = $this->scenesToo($q, $type, $similar);
+		if (!$scenes && in_array($type, self::TYPES, true)) {
 			$body['type'] = $type;
+		}
+		if ($type === 'IMAGE') {
+			$body['visibility'] = 'timeline'; // photos only: without the stills, which are archived
 		}
 		if ($person !== '' && preg_match(self::UUID, $person)) {
 			$body['personIds'] = [$person];
@@ -437,7 +452,12 @@ class AssetSearch {
 			$body['order'] = 'desc';
 			$body['visibility'] = 'timeline';
 		}
-		return $this->immich->json('POST', $endpoint, $body)['assets'] ?? [];
+		$assets = $this->immich->json('POST', $endpoint, $body, ImmichClient::SEARCH_TIMEOUT)['assets'] ?? [];
+		if ($scenes) {
+			$assets['items'] = array_values(array_filter($assets['items'] ?? [], static fn (array $a) => ($a['type'] ?? '') === 'VIDEO'
+				|| VideoScenes::parseName((string)($a['originalFileName'] ?? '')) !== null));
+		}
+		return $assets;
 	}
 
 	/**

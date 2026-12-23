@@ -19,6 +19,11 @@ use Psr\Log\LoggerInterface;
  */
 class ImmichClient {
 	private const TIMEOUT = 30;
+	/**
+	 * A search may first have to wait for Immich to load its model, tens of seconds on a busy
+	 * server. Stays below the 60 s after which reverse proxies and the Android app give up.
+	 */
+	public const SEARCH_TIMEOUT = 55;
 
 	public function __construct(
 		private Config $config,
@@ -29,13 +34,14 @@ class ImmichClient {
 	}
 
 	/** JSON request. Throws ImmichException on transport errors and non-2xx answers. */
-	public function json(string $method, string $endpoint, ?array $body = null): array {
-		return $this->jsonWith($this->config->getUrl(), $this->config->getApiKey(), $method, $endpoint, $body);
+	public function json(string $method, string $endpoint, ?array $body = null, int $timeout = self::TIMEOUT): array {
+		return $this->jsonWith($this->config->getUrl(), $this->config->getApiKey(), $method, $endpoint, $body, $timeout);
 	}
 
 	/** Same as json(), with explicit credentials (used to test settings before saving). */
-	public function jsonWith(string $url, string $key, string $method, string $endpoint, ?array $body = null): array {
+	public function jsonWith(string $url, string $key, string $method, string $endpoint, ?array $body = null, int $timeout = self::TIMEOUT): array {
 		$options = $this->options($key, ['Accept' => 'application/json']);
+		$options['timeout'] = $timeout;
 		if ($body !== null) {
 			$options['body'] = json_encode($body);
 			$options['headers']['Content-Type'] = 'application/json';
@@ -104,6 +110,11 @@ class ImmichClient {
 				'DELETE' => $client->delete($url . '/api' . $endpoint, $options),
 			};
 		} catch (\Throwable $e) {
+			// Guzzle has no exception type for this; curl's wording tells a slow answer from no connection.
+			if (str_contains($e->getMessage(), 'Operation timed out')) {
+				$this->logger->warning("Immich $method $endpoint: no answer within {$options['timeout']} s", ['app' => 'glimpse']);
+				throw new ImmichException($this->l->t('Immich is taking too long to answer. Try again in a moment.'), 502, $e);
+			}
 			throw new ImmichException($this->l->t('Immich is not reachable'), 502, $e);
 		}
 		$status = $resp->getStatusCode();
