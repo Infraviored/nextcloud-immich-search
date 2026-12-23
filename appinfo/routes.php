@@ -22,9 +22,12 @@ return [
 		['name' => 'page#index', 'url' => '/sensitive', 'verb' => 'GET', 'postfix' => 'sensitive'],
 
 		['name' => 'api#search',          'url' => '/api/search',                'verb' => 'GET'],
+		['name' => 'api#places', 'url' => '/api/places', 'verb' => 'GET'],
 		['name' => 'api#warmup', 'url' => '/api/warmup', 'verb' => 'POST'],
 		['name' => 'api#thumbnail',       'url' => '/api/assets/{id}/thumbnail', 'verb' => 'GET'],
 		['name' => 'api#assetForFile', 'url' => '/api/files/{fileId}/asset', 'verb' => 'GET'],
+
+		['name' => 'info#get', 'url' => '/api/files/{fileId}/info', 'verb' => 'GET'],
 
 		['name' => 'browse#timeline', 'url' => '/api/timeline', 'verb' => 'GET'],
 		['name' => 'browse#memories', 'url' => '/api/memories', 'verb' => 'GET'],

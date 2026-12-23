@@ -43,11 +43,17 @@ class AssetSearch {
 	/** With a tag filter, which keeps only a few hits: Immich page size and pages per call. */
 	private const FILTERED_PAGE_SIZE = 500;
 	private const MAX_PAGES_PER_CALL_FILTERED = 10;
+	/** Searching videos: the photos among the hits are dropped, so ask for more at a time. */
+	private const VIDEO_PAGE_SIZE = 200;
 	/** Owner lookups kept in memory, enough for one person's pictures in PeopleIndex. */
 	private const OWNER_MEMO = 5000;
 	/** Share types that can bring someone else's file into a user's tree. */
 	private const SHARE_TYPES = [IShare::TYPE_USER, IShare::TYPE_GROUP, IShare::TYPE_CIRCLE, IShare::TYPE_ROOM, IShare::TYPE_DECK];
 	private const YEARS_TTL = 3600;
+	/** Colour ranking: Immich page size, pages looked at, and how long the order is kept for paging. */
+	private const COLOR_PAGE_SIZE = 1000;
+	private const COLOR_PAGES = 5;
+	private const COLOR_TTL = 600;
 
 	private ICache $grants;
 	private ICache $yearCache;
@@ -63,6 +69,8 @@ class AssetSearch {
 	private array $owners = [];
 	private ?int $minSize = null;
 	private ICache $warm;
+	/** The order of a colour search, so its next page does not repeat the first */
+	private ICache $colors;
 
 	public function __construct(
 		private ImmichClient $immich,
@@ -77,6 +85,7 @@ class AssetSearch {
 		$this->yearCache = $cacheFactory->createDistributed('glimpse_years');
 		$this->videos = $cacheFactory->createDistributed('glimpse_videos');
 		$this->warm = $cacheFactory->createDistributed('glimpse_warmup');
+		$this->colors = $cacheFactory->createDistributed('glimpse_color');
 	}
 
 	/**
@@ -97,12 +106,120 @@ class AssetSearch {
 	 * @param string $q free text; empty means newest first (useful with $person)
 	 * @param ?array<int, true> $onlyFiles keep only these file ids (a tag filter), null for all.
 	 *                                     Best only those the user can open: once all are found, the search stops.
+	 * @param string $after first day (YYYY-MM-DD, by local taken time), '' for open
+	 * @param string $before last day, inclusive
 	 * @return array{items: list<array>, nextPage: ?int} only items the user may see. Keeps
 	 *                                                   fetching Immich pages until half a page is filled, so a user who may see little
 	 *                                                   does not get a string of empty pages.
 	 */
-	public function search(string $uid, string $q, int $page, int $size, string $person = '', string $type = '', string $similar = '', ?array $onlyFiles = null, int $seen = 0): array {
-		return $this->collect($uid, $page, $size, fn (int $p, int $s) => $this->immichPage($q, $p, $s, $person, $type, $similar), $similar, $onlyFiles, true, $seen);
+	public function search(string $uid, string $q, int $page, int $size, string $person = '', string $type = '', string $similar = '', ?array $onlyFiles = null, int $seen = 0, string $after = '', string $before = ''): array {
+		$within = $this->within($uid, $after, $before, $onlyFiles);
+		return $this->collect($uid, $page, $size, fn (int $p, int $s) => $this->immichPage($q, $p, $s, $person, $type, $similar, $within), $similar, $onlyFiles, true, $seen, $this->scenesToo($q, $type, $similar) ? self::VIDEO_PAGE_SIZE : null, $after, $before);
+	}
+
+	/**
+	 * search() ordered by colour. With text (or a picture to compare with) the best hits are
+	 * re-ranked, (1 - $weight) by their place in that ranking and $weight by colour; without,
+	 * the newest few thousand pictures are ordered by colour alone. Immich returns no score, so
+	 * the rank is all there is of the text side. nextPage is a position in that order.
+	 *
+	 * @param string $color "rrggbb"
+	 * @param int $weight 0..100
+	 * @return array{items: list<array>, nextPage: ?int}
+	 */
+	public function searchByColor(string $uid, string $color, int $weight, string $q, int $page, int $size, string $person = '', string $type = '', string $similar = '', ?array $onlyFiles = null, int $seen = 0, string $after = '', string $before = ''): array {
+		if ($onlyFiles === []) {
+			return ['items' => [], 'nextPage' => null];
+		}
+		$size = max(1, min(200, $size));
+		$offset = max(1, $page) - 1;
+		$key = $uid . '/' . hash('sha256', json_encode([$color, $weight, $q, $person, $type, $similar, $after, $before, $onlyFiles !== null]));
+		// The first page always ranks afresh
+		$order = $offset > 0 ? $this->colors->get($key) : null;
+		if (!is_array($order)) {
+			$order = $this->colorOrder($uid, $color, $weight, $q, $person, $type, $similar, $onlyFiles, $after, $before);
+			$this->colors->set($key, $order, self::COLOR_TTL);
+		}
+		$items = [];
+		$count = count($order);
+		for ($i = $offset; $i < $count && count($items) < $size; $i++) {
+			if ($onlyFiles !== null && $seen + count($items) >= count($onlyFiles)) {
+				$i = $count;
+				break;
+			}
+			// Permissions are checked on every page: the cache holds only Immich's side
+			$item = $this->visibleItem($uid, $order[$i], true, true);
+			if ($item !== null && $item['id'] !== $similar && ($onlyFiles === null || isset($onlyFiles[$item['fileId']]))
+				&& $this->onDays($item, $after, $before)) {
+				$items[] = $item;
+			}
+		}
+		return ['items' => $items, 'nextPage' => $i < $count ? $i + 1 : null];
+	}
+
+	/** @return list<array> Immich assets (only what visibleItem needs), best first, a video once */
+	private function colorOrder(string $uid, string $color, int $weight, string $q, string $person, string $type, string $similar, ?array $onlyFiles, string $after, string $before): array {
+		$ranked = $q !== '' || $similar !== '';
+		$within = $this->within($uid, $after, $before, $onlyFiles);
+		// A set of files keeps only a few of the hits, so look further then
+		$want = self::COLOR_PAGE_SIZE * ($ranked && $onlyFiles === null ? 1 : self::COLOR_PAGES);
+		$fields = array_flip(['id', 'type', 'originalPath', 'originalFileName', 'originalMimeType', 'width', 'height', 'localDateTime', 'fileCreatedAt', 'thumbhash']);
+		$assets = [];
+		for ($i = 0, $next = 1; $i < self::COLOR_PAGES && $next !== null && count($assets) < $want; $i++) {
+			$res = $this->immichPage($q, $next, self::COLOR_PAGE_SIZE, $person, $type, $similar, $within);
+			foreach ($res['items'] ?? [] as $a) {
+				$assets[] = array_intersect_key($a, $fields);
+			}
+			$next = isset($res['nextPage']) ? (int)$res['nextPage'] : null;
+		}
+		$assets = array_slice($assets, 0, $want);
+		$score = ColorRank::scorer($color);
+		$w = $ranked ? $weight / 100 : 1.0;
+		$n = count($assets);
+		$scores = [];
+		foreach ($assets as $rank => $a) {
+			$scores[$rank] = (1 - $w) * (1 - $rank / $n) + $w * $score($a['thumbhash'] ?? null);
+		}
+		arsort($scores); // stable: equal scores stay in Immich's order
+		$order = [];
+		$videos = [];
+		foreach (array_keys($scores) as $rank) {
+			$a = $assets[$rank];
+			// A video and its stills stand for one thing: the best of them stays
+			$of = VideoScenes::parseName((string)($a['originalFileName'] ?? ''))[0] ?? $a['id'];
+			if (!isset($videos[$of])) {
+				$videos[$of] = true;
+				unset($a['thumbhash']);
+				$order[] = $a;
+			}
+		}
+		return $order;
+	}
+
+	/**
+	 * Narrowing Immich can do itself. Its dates are UTC and ours are local, so the window is
+	 * 14 hours wider on both sides (every time zone); onDays() cuts exactly.
+	 *
+	 * @return array{takenAfter?: string, takenBefore?: string, ownPath?: string}
+	 */
+	private function within(string $uid, string $after, string $before, ?array $onlyFiles): array {
+		$within = [];
+		if ($after !== '') {
+			$within['takenAfter'] = gmdate('Y-m-d\TH:i:s.000\Z', strtotime($after . 'T00:00:00Z') - 14 * 3600);
+		}
+		if ($before !== '') {
+			$within['takenBefore'] = gmdate('Y-m-d\TH:i:s.999\Z', strtotime($before . 'T23:59:59Z') + 14 * 3600);
+		}
+		if (($within !== [] || $onlyFiles !== null) && ($own = $this->ownScope($uid)) !== null) {
+			$within['ownPath'] = $own;
+		}
+		return $within;
+	}
+
+	/** Taken on one of these days? By local time, which is what the item's date is. */
+	private function onDays(array $item, string $after, string $before): bool {
+		$day = substr((string)($item['date'] ?? ''), 0, 10);
+		return ($after === '' || $day >= $after) && ($before === '' || ($day !== '' && $day <= $before));
 	}
 
 	/**
@@ -296,8 +413,9 @@ class AssetSearch {
 	 * @param callable(int $page, int $size): array $fetch returns Immich's "assets" block
 	 * @param ?array<int, true> $onlyFiles keep only these file ids, null for all
 	 * @param bool $stills a still taken from a video stands for the video (searches only)
+	 * @param ?int $pageSize Immich page size if not $size; the same on every call, see $fetchSize
 	 */
-	private function collect(string $uid, int $page, int $size, callable $fetch, string $skipId = '', ?array $onlyFiles = null, bool $stills = false, int $shown = 0): array {
+	private function collect(string $uid, int $page, int $size, callable $fetch, string $skipId = '', ?array $onlyFiles = null, bool $stills = false, int $shown = 0, ?int $pageSize = null, string $after = '', string $before = ''): array {
 		$size = max(1, min(200, $size));
 		$items = [];
 		$next = max(1, $page);
@@ -306,7 +424,7 @@ class AssetSearch {
 		}
 		$maxPages = $onlyFiles === null ? self::MAX_PAGES_PER_CALL : self::MAX_PAGES_PER_CALL_FILTERED;
 		// The cursor is an Immich page, so a filtered search keeps its page size on every call
-		$fetchSize = $onlyFiles === null ? $size : self::FILTERED_PAGE_SIZE;
+		$fetchSize = $onlyFiles === null ? ($pageSize ?? $size) : self::FILTERED_PAGE_SIZE;
 		$want = $onlyFiles === null ? intdiv($size + 1, 2) : $size;
 		// A video found by several of its stills (or by its own) is listed once, at its best place
 		$seen = [];
@@ -320,7 +438,8 @@ class AssetSearch {
 					continue; // "more like this": the picture itself is its best match
 				}
 				$item = $this->visibleItem($uid, $a, true, $stills);
-				if ($item !== null && $item['id'] !== $skipId && !isset($seen[$item['fileId']]) && ($onlyFiles === null || isset($onlyFiles[$item['fileId']]))) {
+				if ($item !== null && $item['id'] !== $skipId && !isset($seen[$item['fileId']]) && ($onlyFiles === null || isset($onlyFiles[$item['fileId']]))
+					&& $this->onDays($item, $after, $before)) {
 					$seen[$item['fileId']] = true;
 					$items[] = $item;
 				}
@@ -416,10 +535,25 @@ class AssetSearch {
 		return $people;
 	}
 
-	private function immichPage(string $q, int $page, int $size, string $person, string $type, string $similar = ''): array {
+	/**
+	 * Ranked search for videos only. What happens in a video is found by its stills, which are
+	 * images to Immich: its own type filter would leave only each video's preview picture.
+	 */
+	private function scenesToo(string $q, string $type, string $similar): bool {
+		return $type === 'VIDEO' && ($q !== '' || preg_match(self::UUID, $similar) === 1);
+	}
+
+	private function immichPage(string $q, int $page, int $size, string $person, string $type, string $similar = '', array $within = []): array {
 		$body = ['page' => $page, 'size' => $size];
-		if (in_array($type, self::TYPES, true)) {
+		$scenes = $this->scenesToo($q, $type, $similar);
+		$own = $within['ownPath'] ?? null;
+		unset($within['ownPath']);
+		$body += $within;
+		if (!$scenes && in_array($type, self::TYPES, true)) {
 			$body['type'] = $type;
+		}
+		if ($type === 'IMAGE') {
+			$body['visibility'] = 'timeline'; // photos only: without the stills, which are archived
 		}
 		if ($person !== '' && preg_match(self::UUID, $person)) {
 			$body['personIds'] = [$person];
@@ -436,8 +570,16 @@ class AssetSearch {
 			$endpoint = '/search/metadata';
 			$body['order'] = 'desc';
 			$body['visibility'] = 'timeline';
+			if ($own !== null) {
+				$body['originalPath'] = $own;
+			}
 		}
-		return $this->immich->json('POST', $endpoint, $body, ImmichClient::SEARCH_TIMEOUT)['assets'] ?? [];
+		$assets = $this->immich->json('POST', $endpoint, $body, ImmichClient::SEARCH_TIMEOUT)['assets'] ?? [];
+		if ($scenes) {
+			$assets['items'] = array_values(array_filter($assets['items'] ?? [], static fn (array $a) => ($a['type'] ?? '') === 'VIDEO'
+				|| VideoScenes::parseName((string)($a['originalFileName'] ?? '')) !== null));
+		}
+		return $assets;
 	}
 
 	/**

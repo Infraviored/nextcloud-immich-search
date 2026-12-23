@@ -93,8 +93,8 @@
 					</template>
 				</NcEmptyContent>
 				<SearchView v-else-if="route.name === 'search'" :key="searchKey + version" :people="peopleState.people" />
-				<TimelineView v-else-if="route.name === 'timeline'" :key="'t' + (route.query.at || '') + version" />
-				<MapView v-else-if="route.name === 'map'" :key="'m' + version" />
+				<TimelineView v-else-if="route.name === 'timeline'" :key="'t' + (route.query.date || route.query.at || '') + version" />
+				<MapView v-else-if="route.name === 'map'" :key="'m' + (route.query.lat || '') + ',' + (route.query.lon || '') + version" />
 				<FolderView v-else-if="route.name === 'folders'" :key="'f' + version" />
 				<PeopleView v-else-if="route.name === 'people'" :key="'p' + version" />
 				<PersonView v-else-if="route.name === 'person'" :id="route.id" :key="route.id + version" />
@@ -241,10 +241,11 @@ watch(() => (route.name === 'search' ? (route.query.q ?? '') : null), (q) => {
 const searchRun = ref(0)
 const searchKey = computed(() => (route.name === 'search' ? (route.query.similar ?? '') + '/' + searchRun.value : ''))
 
-/** Search for the pill's text; type, person and tag filters stay as they were. */
+/** Search for the pill's text; the filters stay as they were. */
 function search() {
 	const q = searchText.value.trim()
-	const keep = route.name === 'search' ? { type: route.query.type, person: route.query.person, tag: route.query.tag } : {}
+	const { type, person, tag, after, before, place, favorites, color, colorWeight } = route.query
+	const keep = route.name === 'search' ? { type, person, tag, after, before, place, favorites, color, colorWeight } : {}
 	navigate('/', { ...keep, q })
 	searchRun.value++
 }

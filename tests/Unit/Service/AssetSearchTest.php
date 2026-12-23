@@ -192,6 +192,35 @@ class AssetSearchTest extends TestCase {
 		$this->assertTrue($this->search->maySee('alice', self::STILL), 'its thumbnail may be shown');
 	}
 
+	public function testVideoSearchFindsScenesAndDropsPhotos(): void {
+		$body = null;
+		$this->immich->method('json')->willReturnCallback(function ($m, $e, $b = null) use (&$body) {
+			if ($m === 'GET') {
+				return $this->asset(self::VIDEO, '/mnt/nextcloud/alice/Photos/beach.jpg', ['type' => 'VIDEO']);
+			}
+			$body = $b;
+			return ['assets' => ['items' => [
+				$this->asset('a2', '/mnt/nextcloud/alice/Private/secret.jpg'),
+				$this->still(self::STILL, self::VIDEO, 30500),
+			], 'nextPage' => null]];
+		});
+		$res = $this->search->search('alice', 'baby watches tv', 1, 60, '', 'VIDEO');
+		$this->assertArrayNotHasKey('type', $body, 'Immich would leave the stills out');
+		$this->assertSame([10], array_column($res['items'], 'fileId'));
+		$this->assertSame(30.5, $res['items'][0]['at']);
+	}
+
+	public function testPhotoSearchLeavesOutStills(): void {
+		$body = null;
+		$this->immich->method('json')->willReturnCallback(function ($m, $e, $b = null) use (&$body) {
+			$body = $b;
+			return ['assets' => ['items' => [], 'nextPage' => null]];
+		});
+		$this->search->search('alice', 'beach', 1, 60, '', 'IMAGE');
+		$this->assertSame('IMAGE', $body['type']);
+		$this->assertSame('timeline', $body['visibility']);
+	}
+
 	public function testStillsStayOutOfEverythingButSearches(): void {
 		$this->immichWithVideo([]);
 		$this->assertNull($this->search->visibleItem('alice', $this->still(self::STILL, self::VIDEO, 1000)));
@@ -548,5 +577,76 @@ class AssetSearchTest extends TestCase {
 
 		// Second call: 'last' is set, returns false, makes no Immich call
 		$this->assertFalse($search->warmUp());
+	}
+
+	/** A day is a local day: Immich gets a wider window, the items are cut exactly. */
+	public function testDateRangeIsCutByLocalDay(): void {
+		$body = null;
+		$this->immich->method('json')->willReturnCallback(function ($m, $e, $b) use (&$body) {
+			$body = $b;
+			return ['assets' => ['items' => [
+				$this->asset('a1', '/mnt/nextcloud/alice/Photos/beach.jpg', ['localDateTime' => '2025-09-24T00:10:00.000Z']),
+				$this->asset('a2', '/mnt/nextcloud/alice/Private/secret.jpg', ['localDateTime' => '2025-09-25T00:10:00.000Z']),
+			], 'nextPage' => null]];
+		});
+		$res = $this->search->search('alice', 'beach', 1, 4, '', '', '', null, 0, '2025-09-24', '2025-09-24');
+		$this->assertSame(['a1'], array_column($res['items'], 'id'));
+		$this->assertSame('2025-09-23T10:00:00.000Z', $body['takenAfter']);
+		$this->assertSame('2025-09-25T13:59:59.999Z', $body['takenBefore']);
+		$this->assertArrayNotHasKey('originalPath', $body, 'text search is ranked over everything');
+	}
+
+	public function testFiltersWithoutTextListNewestOfTheOwnFolder(): void {
+		$this->immich->expects($this->once())->method('json')->with('POST', '/search/metadata', $this->callback(
+			fn ($b) => $b['order'] === 'desc' && $b['originalPath'] === '/mnt/nextcloud/alice/' && !isset($b['ownPath'])
+		))->willReturn(['assets' => ['items' => [], 'nextPage' => null]]);
+		$this->search->search('alice', '', 1, 4, '', '', '', [10 => true]);
+	}
+
+	private function colored(string $id, string $path, array $rgb): array {
+		return $this->asset($id, $path, ['thumbhash' => ColorRankTest::encode(12, 9, static fn () => $rgb)]);
+	}
+
+	public function testColourReordersTheTextHitsByWeight(): void {
+		$this->immich->method('json')->willReturn(['assets' => ['items' => [
+			$this->colored('a1', '/mnt/nextcloud/alice/Photos/beach.jpg', [30, 60, 220]),
+			$this->colored('a2', '/mnt/nextcloud/alice/Private/secret.jpg', [220, 30, 30]),
+		], 'nextPage' => null]]);
+		$ids = fn (int $weight, string $q = 'x') => array_column($this->search->searchByColor('alice', 'e53935', $weight, $q, 1, 10)['items'], 'id');
+		$this->assertSame(['a1', 'a2'], $ids(0), 'text only');
+		$this->assertSame(['a2', 'a1'], $ids(100), 'colour only');
+		$this->assertSame(['a2', 'a1'], $ids(0, ''), 'without text the weight does not matter');
+	}
+
+	public function testColourPagesDoNotRepeatAndAskImmichOnce(): void {
+		$this->immich->expects($this->once())->method('json')->willReturn(['assets' => ['items' => [
+			$this->colored('a1', '/mnt/nextcloud/alice/Photos/beach.jpg', [30, 60, 220]),
+			$this->colored('a0', '/mnt/nextcloud/carol/x.jpg', [220, 30, 30]),
+			$this->colored('a2', '/mnt/nextcloud/alice/Private/secret.jpg', [220, 30, 30]),
+		], 'nextPage' => null]]);
+		$first = $this->search->searchByColor('alice', 'e53935', 100, 'x', 1, 1);
+		$this->assertSame(['a2'], array_column($first['items'], 'id'), 'not carol\'s');
+		$second = $this->search->searchByColor('alice', 'e53935', 100, 'x', $first['nextPage'], 1);
+		$this->assertSame(['a1'], array_column($second['items'], 'id'));
+		$this->assertNull($second['nextPage']);
+	}
+
+	public function testColourOrderIsCheckedForEachUser(): void {
+		$this->immich->method('json')->willReturn(['assets' => ['items' => [
+			$this->colored('a2', '/mnt/nextcloud/alice/Private/secret.jpg', [220, 30, 30]),
+		], 'nextPage' => null]]);
+		$this->search->searchByColor('alice', 'e53935', 50, 'x', 1, 10);
+		$this->assertSame([], $this->search->searchByColor('bob', 'e53935', 50, 'x', 1, 10)['items']);
+	}
+
+	public function testColourKeepsScenesForVideos(): void {
+		$this->immichWithVideo([
+			$this->colored('p1', '/mnt/nextcloud/alice/Private/secret.jpg', [220, 30, 30]),
+			$this->still(self::STILL, self::VIDEO, 30500) + ['thumbhash' => ColorRankTest::encode(12, 9, static fn () => [220, 30, 30])],
+			$this->colored(self::VIDEO, '/mnt/nextcloud/alice/Photos/beach.jpg', [30, 60, 220]) + [],
+		]);
+		$res = $this->search->searchByColor('alice', 'e53935', 100, 'dog', 1, 10, '', 'VIDEO');
+		$this->assertCount(1, $res['items'], 'the video once, no photo');
+		$this->assertSame(30.5, $res['items'][0]['at'], 'at its most fitting moment');
 	}
 }

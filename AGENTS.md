@@ -61,6 +61,10 @@ Setting up a server rather than changing the code? Follow `SETUP.md`.
 - `Discover`: memories (`/memories?for=`) and duplicates.
 - `FolderBrowser`: folder galleries from Nextcloud previews, capped at 5000 items.
 - `TagFilter`: collaborative tags as a filter.
+- `SearchFilters`, `Favorites`, `Places`: the other search filters (date, place, favourites,
+  colour). `Places` reads `MapIndex`'s second file per user (`map_places/<uid>.json`) and counts
+  only what the user would be shown (private, hidden, sensitive).
+- `ColorRank`: pure; decodes Immich's thumbhash and scores a colour in OKLab.
 - `FileActions`, `FileTransfer`: actions run as the user through Nextcloud APIs.
 - `TileProxy`: proxies OSM tiles and caches them (500 MB / 30 days).
 - `SmallImagePruner`: takes images under `min_size` out of Immich (trash plus exclusion
@@ -90,6 +94,11 @@ Setting up a server rather than changing the code? Follow `SETUP.md`.
 - Person only, no text: `POST /search/metadata` with `personIds`, ordered by newest.
 - A tag alone lists files from Nextcloud directly. With text or a person, the tag narrows the
   Immich hits.
+- Dates go to Immich, 14 h wider on both sides, and are cut again by local day. Favourites,
+  place and tag are sets of file ids, intersected (`$onlyFiles`). Not Immich's city filter:
+  stills from videos have no GPS.
+- Colour (`AssetSearch::searchByColor`): the best 1000 hits (without text the newest 5000) are
+  re-ordered; the order is cached for 10 min so pages do not repeat.
 - Every result goes through `AssetSearch`'s permission filter, then `PrivateArea`, then
   `SensitiveContent::apply()` (a no-op unless the user turned it on).
 
