@@ -414,8 +414,6 @@
         "You are not allowed to change people": "Du darfst Personen nicht ändern",
         "You are not allowed to create tags": "Du darfst keine Tags anlegen",
         "You cannot add files to this folder": "In diesen Ordner kannst du keine Dateien legen",
-        "{count} results, best first": "{count} Treffer, beste zuerst",
-        "{count} results, newest first": "{count} Treffer, neueste zuerst",
         "{index} of {total}": "{index} von {total}",
         "{label} ({folder})": "{label} ({folder})",
         "{photos} photos and {videos} videos in Immich": "{photos} Fotos und {videos} Videos in Immich",
@@ -626,7 +624,52 @@
         "Role updated": "Rolle aktualisiert",
         "You are an editor. Your marks and search terms train this filter for everyone.": "Du bist Editor. Deine Markierungen und Suchbegriffe trainieren diesen Filter für alle mit.",
         "You are a user. Your marks are your personal exceptions and do not change the shared filter.": "Du bist Nutzer. Deine Markierungen gelten nur für dich persönlich und ändern den gemeinsamen Filter nicht.",
-        "Only you train and use this filter. You can share it with others below.": "Diesen Filter trainierst und nutzt nur du. Du kannst ihn unten mit anderen teilen."
+        "Only you train and use this filter. You can share it with others below.": "Diesen Filter trainierst und nutzt nur du. Du kannst ihn unten mit anderen teilen.",
+        "Invalid date": "Ungültiges Datum",
+        "The start date is after the end date": "Das Anfangsdatum liegt nach dem Enddatum",
+        "Unknown place": "Unbekannter Ort",
+        "Invalid favorites filter": "Ungültiger Favoritenfilter",
+        "Invalid color": "Ungültige Farbe",
+        "Invalid color weight": "Ungültige Farbgewichtung",
+        "Red": "Rot",
+        "Orange": "Orange",
+        "Yellow": "Gelb",
+        "Green": "Grün",
+        "Turquoise": "Türkis",
+        "Blue": "Blau",
+        "Purple": "Lila",
+        "Pink": "Rosa",
+        "Brown": "Braun",
+        "White": "Weiß",
+        "From {date}": "Ab {date}",
+        "Until {date}": "Bis {date}",
+        "Remove filter: {name}": "Filter entfernen: {name}",
+        "Date": "Datum",
+        "From": "Von",
+        "To": "Bis",
+        "This year": "Dieses Jahr",
+        "Last year": "Letztes Jahr",
+        "Place": "Ort",
+        "Search places": "Orte suchen",
+        "No places found": "Keine Orte gefunden",
+        "Favorites": "Favoriten",
+        "Color": "Farbe",
+        "Description": "Beschreibung",
+        "Weigh description or color": "Beschreibung oder Farbe gewichten",
+        "Remove filters": "Filter entfernen",
+        "With these filters: {filters}": "Mit diesen Filtern: {filters}",
+        "_{count} result, best first_::_{count} results, best first_": [
+            "{count} Treffer, beste zuerst",
+            "{count} Treffer, beste zuerst"
+        ],
+        "_{count} result, by color_::_{count} results, by color_": [
+            "{count} Treffer, nach Farbe",
+            "{count} Treffer, nach Farbe"
+        ],
+        "_{count} result, newest first_::_{count} results, newest first_": [
+            "{count} Treffer, neueste zuerst",
+            "{count} Treffer, neueste zuerst"
+        ]
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }
