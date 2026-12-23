@@ -256,3 +256,13 @@ Why:
   in Memories"), Files.
 - Tests use `nextcloud/ocp` stubs (`dev-stable31`) plus `tests/stubs/OC.php`. Server-internal
   classes are not available.
+
+## UX screenshots
+
+`npm run shots` (`tests/e2e/shots.mjs`) photographs every screen and state of the web UI on a
+live server, desktop and phone, for a usability review:
+`NC_URL=… NC_USER=glimpse-demo NC_PASS=… OUT=<dir> npm run shots` (optional `ONLY=<area>`,
+`DEVICE=desktop|phone`). `OUT/index.md` says how each picture was reached and what is missing.
+Nothing is blurred, so other users need `ALLOW_USER=1`; writing requests are aborted. The demo
+account should show sensitive pictures (mode "all"), or most lists stay empty. On flo-server,
+wrap it in `buildlock -p e2e`.

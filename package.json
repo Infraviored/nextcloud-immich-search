@@ -10,6 +10,7 @@
     "e2e": "node tests/e2e/smoke.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint --fix .",
+    "shots": "node tests/e2e/shots.mjs",
     "test": "vitest run --dir tests/js",
     "watch": "vite build --mode development --watch"
   },
