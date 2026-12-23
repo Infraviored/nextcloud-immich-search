@@ -24,9 +24,12 @@ use OCP\IUserManager;
  * permissions one by one without a request each. Instead this walks the library once in
  * the background (with the people index) and stores, per user, the markers of the
  * pictures that user may see, compactly: [assetId, fileId, lat, lon, video, timestamp, path].
+ * The same run notes where they were taken (Immich's city and country) in a second file per
+ * user: {places: {key: {name, files: [fileId]}}}.
  */
 class MapIndex {
 	private const FOLDER = 'map';
+	private const PLACES = 'map_places';
 	private const PAGE = 1000;
 	private IAppData $appData;
 
@@ -45,7 +48,8 @@ class MapIndex {
 	public function rebuild(bool $force = false): int {
 		$signature = $this->signature->compute();
 		$last = $this->config->getState('map_index');
-		if (!$force && ($last['signature'] ?? '') === $signature && time() - ($last['updated'] ?? 0) < IndexSignature::MAX_AGE) {
+		// An index from before the places files must not count as up to date
+		if (!$force && ($last['places'] ?? false) === true && ($last['signature'] ?? '') === $signature && time() - ($last['updated'] ?? 0) < IndexSignature::MAX_AGE) {
 			return -1;
 		}
 		$uids = [];
@@ -55,6 +59,7 @@ class MapIndex {
 			}
 		});
 		$markers = array_fill_keys($uids, []);
+		$places = array_fill_keys($uids, []);
 		$seen = 0;
 		for ($page = 1; $page !== null;) {
 			$res = $this->immich->json('POST', '/search/metadata', ['page' => $page, 'size' => self::PAGE, 'withExif' => true])['assets'] ?? [];
@@ -70,6 +75,11 @@ class MapIndex {
 					if ($item !== null) {
 						$markers[$uid][] = [$a['id'], $item['fileId'], round((float)$lat, 5), round((float)$lon, 5),
 							$item['type'] === 'VIDEO' ? 1 : 0, strtotime((string)$item['date']) ?: 0, $item['path']];
+						foreach (self::placeNames($a['exifInfo']) as $name) {
+							$key = substr(hash('sha256', $name), 0, 16);
+							$places[$uid][$key]['name'] = $name;
+							$places[$uid][$key]['files'][] = $item['fileId'];
+						}
 					}
 				}
 			}
@@ -79,7 +89,11 @@ class MapIndex {
 		foreach ($markers as $uid => $list) {
 			$folder->newFile($uid . '.json', json_encode(['updated' => time(), 'markers' => $list]));
 		}
-		$this->config->setState('map_index', ['updated' => time(), 'seen' => $seen, 'signature' => $signature]);
+		$placesFolder = $this->folder(self::PLACES);
+		foreach ($places as $uid => $list) {
+			$placesFolder->newFile($uid . '.json', json_encode(['updated' => time(), 'places' => (object)$list]));
+		}
+		$this->config->setState('map_index', ['updated' => time(), 'seen' => $seen, 'signature' => $signature, 'places' => true]);
 		return $seen;
 	}
 
@@ -92,11 +106,31 @@ class MapIndex {
 		}
 	}
 
-	private function folder(): ISimpleFolder {
+	/** @return array<string, array{name: string, files: list<int>}> all places of the user, unfiltered (see Places) */
+	public function places(string $uid): array {
 		try {
-			return $this->appData->getFolder(self::FOLDER);
+			return json_decode($this->folder(self::PLACES)->getFile($uid . '.json')->getContent(), true)['places'] ?? [];
 		} catch (NotFoundException) {
-			return $this->appData->newFolder(self::FOLDER);
+			return [];
+		}
+	}
+
+	/** @return list<string> "City, Country" and the country itself */
+	private static function placeNames(array $exif): array {
+		$city = trim((string)($exif['city'] ?? ''));
+		$country = trim((string)($exif['country'] ?? ''));
+		$names = $city !== '' ? [$country !== '' ? $city . ', ' . $country : $city] : [];
+		if ($country !== '') {
+			$names[] = $country;
+		}
+		return $names;
+	}
+
+	private function folder(string $name = self::FOLDER): ISimpleFolder {
+		try {
+			return $this->appData->getFolder($name);
+		} catch (NotFoundException) {
+			return $this->appData->newFolder($name);
 		}
 	}
 }
