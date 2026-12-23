@@ -3,6 +3,12 @@
 All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/), versions follow
 `appinfo/info.xml`.
 
+## [4.14.2] - 2026-12-23
+
+### Fixed
+- Searching with the *Videos* filter also finds scenes inside videos again, not only their preview
+  picture; the *Photos* filter no longer lists videos.
+
 ## [4.14.1] - 2026-12-23
 
 ### Fixed
