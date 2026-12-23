@@ -9,13 +9,15 @@
  * demo account (ALLOW_USER=1 overrides). Nothing is changed: dialogs are opened and
  * cancelled, and writing requests are aborted in the browser.
  *
- *   NC_URL=… NC_USER=glimpse-demo NC_PASS=… OUT=<dir> [ONLY=<substring>] [DEVICE=desktop|phone] npm run shots
+ *   NC_URL=… NC_USER=glimpse-demo NC_PASS=… OUT=<dir> [ONLY=<substring>] [DEVICE=desktop|phone]
+ *   [PHONE_WIDTH=360] [PARALLEL=1] [STEP_TIMEOUT=15000 on a busy machine]
+ *   [SHARES=1: really makes and deletes one public link] npm run shots
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright'
 
-const { NC_URL, NC_USER, NC_PASS, OUT, ONLY = '', DEVICE = '', ALLOW_USER } = process.env
+const { NC_URL, NC_USER, NC_PASS, OUT, ONLY = '', DEVICE = '', PHONE_WIDTH = '390', SHARES, ALLOW_USER } = process.env
 if (!NC_URL || !NC_USER || !NC_PASS || !OUT) {
 	console.error('Set NC_URL, NC_USER, NC_PASS and OUT.')
 	process.exit(2)
@@ -29,8 +31,8 @@ const origin = NC_URL.replace(/\/$/, '')
 const app = origin + '/apps/glimpse'
 const out = resolve(OUT)
 const authHeader = 'Basic ' + Buffer.from(`${NC_USER}:${NC_PASS}`).toString('base64')
-const SIZES = { desktop: { width: 1400, height: 900 }, phone: { width: 390, height: 844 } }
-const PARALLEL = 4
+const SIZES = { desktop: { width: 1400, height: 900 }, phone: { width: Number(PHONE_WIDTH), height: 844 } }
+const PARALLEL = Number(process.env.PARALLEL ?? 4)
 
 /** Methods that only read. Every other request is aborted … */
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PROPFIND', 'REPORT', 'SEARCH'])
@@ -127,7 +129,7 @@ async function settle(page, pause = 350) {
 class Shooter {
 	constructor(page, device, area, num, lang) {
 		Object.assign(this, { page, device, area, num, lang, problems: [], trail: [] })
-		page.setDefaultTimeout(6000)
+		page.setDefaultTimeout(Number(process.env.STEP_TIMEOUT ?? 6000))
 		page.on('dialog', (d) => d.dismiss())
 		page.on('pageerror', (e) => this.problems.push('script error: ' + e.message.split('\n')[0]))
 		page.on('console', (m) => {
@@ -664,6 +666,89 @@ const scenarios = [
 			await s.page.locator('.v-popper__popper--shown').waitFor()
 		})
 	}],
+	[24, 'ways-filters', async (s) => {
+		const chip = (label) => s.page.locator('.filter-chip').filter({ hasText: s.t(label) })
+		const panel = s.page.locator('.filter-chip__panel:visible')
+		const openChip = async (label) => {
+			await chip(label).locator('.filter-chip__main').click()
+			await panel.waitFor()
+		}
+		await s.open('/?q=' + query)
+		await s.shot('chips')
+		await s.step('date-open', 'chip "Date"', () => openChip('Date'))
+		await s.page.keyboard.press('Escape')
+		await s.step('place-open', 'chip "Place"', () => openChip('Place'))
+		await s.page.keyboard.press('Escape')
+		await s.step('color-open', 'chip "Color"', () => openChip('Color'))
+		await s.step('color-set', 'picked blue', async () => {
+			await s.page.locator('.swatch').nth(5).click()
+			await s.page.waitForTimeout(3000)
+		})
+		await s.page.keyboard.press('Escape')
+		await s.step('color-results', 'closed the menu', () => s.page.waitForTimeout(300))
+		await s.step('favorites-empty', 'chip "Favorites" too', async () => {
+			await chip('Favorites').locator('.filter-chip__main').click()
+			await s.page.waitForTimeout(2500)
+		})
+		await s.step('several', 'opened with date and colour, no text', () => s.open('/?after=2019-01-01&before=2019-12-31&color=43a047&colorWeight=80'))
+		const place = (await api('places'))?.[0]
+		if (place) {
+			await s.step('place-set', 'opened with a place', () => s.open('/?place=' + place.key))
+		} else {
+			s.miss('place-set', 'the account has no places')
+		}
+		await s.step('reload-back', 'Back after removing a filter', async () => {
+			await s.open('/?q=' + query + '&color=e53935')
+			await s.page.locator('.filter-chip__clear').first().click()
+			await s.page.waitForTimeout(1500)
+			await s.page.goBack()
+			await s.page.waitForTimeout(2000)
+		})
+	}],
+	[25, 'ways-viewer', async (s) => {
+		await s.open('/?q=' + query)
+		await s.step('open', 'clicked a tile', async () => {
+			await s.page.locator('.tile__open').first().click()
+			await s.page.locator('.viewer-bar').waitFor({ timeout: 15000 })
+			await s.page.waitForTimeout(1500)
+		})
+		await s.step('info', '"Info"', async () => {
+			await s.page.locator('.viewer-bar__action').filter({ hasText: s.t('Info') }).click()
+			await s.page.locator('.viewer-sheet').waitFor()
+			await s.page.waitForTimeout(1500)
+		})
+		await s.step('info-end', 'scrolled the info sheet down', () => s.page.locator('.viewer-sheet').evaluate((el) => el.scrollTo(0, el.scrollHeight)))
+		await s.escape()
+		await s.step('share', '"Share"', async () => {
+			await s.page.locator('.viewer-bar__action').filter({ hasText: s.t('Share') }).click()
+			await s.page.locator('.modal-mask:not(.viewer) .modal-container').last().waitFor()
+			await s.page.waitForTimeout(1500)
+		})
+		if (SHARES === '1') {
+			const button = (text) => s.page.locator('.modal-mask:not(.viewer) button').filter({ hasText: s.t(text) }).last()
+			const made = await s.step('share-created', '"Create link" (really made)', async () => {
+				await button('Create link').click()
+				await s.page.locator('.share-dialog__link').waitFor()
+			})
+			if (made) {
+				await s.step('share-deleted', '"Delete link"', async () => {
+					await button('Delete link').click()
+					await s.page.locator('.share-dialog__link').waitFor({ state: 'detached' })
+				})
+			}
+		}
+	}],
+	[26, 'ways-links', async (s) => {
+		await s.step('timeline-day', 'opened a day of the timeline', () => s.open('/timeline?date=' + items.at(-1).date.slice(0, 10)))
+		await s.step('map-place', 'opened a spot on the map', () => s.open('/map?lat=48.137&lon=11.575'))
+		await s.step('folder', 'a folder with "Open in Nextcloud"', () => s.open('/folders?path=' + encodeURIComponent(pictureFolder ?? '/')))
+		const group = { id: 'a', keep: [items[0].id], items: items.slice(0, 2).map((i) => ({ ...i, width: 4000, height: 3000, bytes: 3200000 })) }
+		await fake(s, 'duplicates', 200, [group])
+		await s.open('/duplicates', 'simulated: a group of duplicates;')
+		for (const [n, name] of ['delete', 'keep'].entries()) {
+			await s.dialog('duplicates-ask-' + name, `button "${name}" of a group`, () => s.page.locator('.dup__actions button').nth(n).click())
+		}
+	}],
 ]
 
 // ---------------------------------------------------------------- run
@@ -696,10 +781,13 @@ async function runDevice(browser, device) {
 		if (READ_METHODS.has(req.method()) || (req.method() === 'POST' && READ_ONLY_POSTS.some((r) => r.test(new URL(req.url()).pathname)))) {
 			return route.continue()
 		}
+		if (SHARES === '1' && /\/files_sharing\/api\/v1\/shares(\/\d+)?$/.test(new URL(req.url()).pathname)) {
+			return route.continue()
+		}
 		return route.abort('blockedbyclient')
 	})
 	const probe = await ctx.newPage()
-	const res = await probe.goto(app + '/', { timeout: 30000 })
+	const res = await probe.goto(app + '/', { timeout: 60000, waitUntil: 'domcontentloaded' })
 	if (res.status() === 401) {
 		console.error('401: wrong user or password, stopping.')
 		process.exit(1)
