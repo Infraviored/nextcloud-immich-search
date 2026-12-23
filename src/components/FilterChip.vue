@@ -44,14 +44,17 @@
 			class="filter-chip__clear"
 			:aria-label="t('Remove filter: {name}', { name: label })"
 			@click="$emit('clear')">
-			<NcIconSvgWrapper :path="mdiClose" :size="16" />
+			<svg
+				viewBox="0 0 24 24"
+				width="16"
+				height="16"
+				aria-hidden="true"><path fill="currentColor" :d="mdiClose" /></svg>
 		</button>
 	</div>
 </template>
 
 <script setup>
 import { mdiClose } from '@mdi/js'
-import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import NcPopover from '@nextcloud/vue/components/NcPopover'
 import { t } from '../l10n.js'
 

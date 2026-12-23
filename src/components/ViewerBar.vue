@@ -70,6 +70,18 @@
 					</ul>
 				</template>
 
+				<template v-if="details.length">
+					<h3 class="viewer-sheet__heading viewer-sheet__heading--details">
+						{{ t('Details') }}
+					</h3>
+					<dl class="viewer-sheet__details">
+						<template v-for="d in details" :key="d.key">
+							<dt>{{ d.label }}</dt>
+							<dd>{{ d.value }}</dd>
+						</template>
+					</dl>
+				</template>
+
 				<div class="viewer-sheet__rows">
 					<button type="button" class="viewer-sheet__row" @click="go('/folders', { path: folder })">
 						<span class="viewer-sheet__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="folderIcon" /></svg></span>
@@ -100,18 +112,6 @@
 						</span>
 					</button>
 				</div>
-
-				<template v-if="details.length">
-					<h3 class="viewer-sheet__heading viewer-sheet__heading--details">
-						{{ t('Details') }}
-					</h3>
-					<dl class="viewer-sheet__details">
-						<template v-for="d in details" :key="d.key">
-							<dt>{{ d.label }}</dt>
-							<dd>{{ d.value }}</dd>
-						</template>
-					</dl>
-				</template>
 			</section>
 
 			<ShareDialog
