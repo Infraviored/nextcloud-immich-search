@@ -28,12 +28,25 @@ export function errorMessage(e) {
 export const thumbnailUrl = (id, size = 'thumbnail') => url(`/api/assets/${seg(id)}/thumbnail`) + (size === 'preview' ? '?size=preview' : '')
 export const faceUrl = (id, asset = '') => url(`/api/people/${seg(id)}/face`) + (asset ? '?asset=' + seg(asset) : '')
 export const fileUrl = (fileId) => generateUrl('/f/' + seg(fileId))
+/**
+ * A folder of the user's files, in the Files app.
+ *
+ * @param {string} dir the folder, relative to the user's files
+ */
+export const filesFolderUrl = (dir) => generateUrl('/apps/files/files?dir={dir}', { dir: dir || '/' })
+export const trashUrl = () => generateUrl('/apps/files/trashbin')
 export const previewUrl = (fileId) => generateUrl('/core/preview?fileId={fileId}&x=256&y=256&a=1&mimeFallback=true', { fileId })
 
 // seen: results already loaded; with a filter set (tag, only sensitive) the server stops once all are found
-export async function search({ q = '', page = 1, person = '', type = '', literal = false, similar = '', tag = '', seen = 0 }, signal) {
-	const { data } = await axios.get(url('/api/search'), { params: { q, page, person, type, literal: literal ? 1 : 0, similar, tag, seen }, signal })
+// filters: after, before, place, favorites, color, colorWeight (searchFilters.js), only those set
+export async function search({ q = '', page = 1, person = '', type = '', literal = false, similar = '', tag = '', seen = 0, filters = {} }, signal) {
+	const { data } = await axios.get(url('/api/search'), { params: { q, page, person, type, literal: literal ? 1 : 0, similar, tag, seen, ...filters }, signal })
 	return data
+}
+
+/** Where the user's pictures were taken: [{key, name, count}] */
+export async function places() {
+	return (await axios.get(url('/api/places'))).data
 }
 
 let lastWarm = 0
@@ -264,27 +277,62 @@ export async function assetForFile(fileId) {
 	return (await axios.get(url(`/api/files/${seg(fileId)}/asset`))).data
 }
 
+/**
+ * Details of one file: favorite, size, camera data, place …
+ *
+ * @param {number} fileId
+ */
+export async function fileInfo(fileId) {
+	return (await axios.get(url(`/api/files/${seg(fileId)}/info`))).data
+}
+
 export async function personSamples(id) {
 	return (await axios.get(url(`/api/people/${seg(id)}/samples`))).data
 }
 
+const shares = (id = '') => generateOcsUrl('apps/files_sharing/api/v1/shares') + (id ? '/' + seg(id) : '')
+
 /**
- * A public link to one of the user's files: the link it already has, or a new one.
+ * Nextcloud's own message for a failed sharing request, if it sent one.
+ *
+ * @param {object} e the request's error
+ */
+const shareError = (e) => new Error(e?.response?.data?.ocs?.meta?.message || errorMessage(e), { cause: e })
+
+/**
+ * The public link a file already has.
  *
  * @param {string} path the file, relative to the user's files
- * @return {Promise<string>} the link
+ * @return {Promise<?{id: string, url: string}>} null if it has none
  */
-export async function publicLink(path) {
-	const shares = generateOcsUrl('apps/files_sharing/api/v1/shares')
+export async function findPublicLink(path) {
 	try {
-		const { data } = await axios.get(shares, { params: { path, reshares: false, format: 'json' } })
-		const existing = (data.ocs.data ?? []).find((s) => Number(s.share_type) === 3 && s.url)
-		if (existing) {
-			return existing.url
-		}
-		return (await axios.post(shares, { path, shareType: 3 }, { params: { format: 'json' } })).data.ocs.data.url
+		const { data } = await axios.get(shares(), { params: { path, reshares: false, format: 'json' } })
+		const link = (data.ocs.data ?? []).find((s) => Number(s.share_type) === 3 && s.url)
+		return link ? { id: String(link.id), url: link.url } : null
 	} catch (e) {
-		throw new Error(e?.response?.data?.ocs?.meta?.message || errorMessage(e), { cause: e })
+		throw shareError(e)
+	}
+}
+
+/**
+ * @param {string} path the file, relative to the user's files
+ * @return {Promise<{id: string, url: string}>} the new link
+ */
+export async function createPublicLink(path) {
+	try {
+		const link = (await axios.post(shares(), { path, shareType: 3 }, { params: { format: 'json' } })).data.ocs.data
+		return { id: String(link.id), url: link.url }
+	} catch (e) {
+		throw shareError(e)
+	}
+}
+
+export async function deleteShare(id) {
+	try {
+		await axios.delete(shares(id), { params: { format: 'json' } })
+	} catch (e) {
+		throw shareError(e)
 	}
 }
 

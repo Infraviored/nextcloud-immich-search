@@ -49,7 +49,8 @@ import MediaBrowser from '../components/MediaBrowser.vue'
 import { errorMessage, itemsFor, mapMarkers, thumbnailUrl, tileUrl } from '../api.js'
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js'
 import { n, t } from '../l10n.js'
-import { navigate } from '../router.js'
+import { mapTarget } from '../mapTarget.js'
+import { navigate, route } from '../router.js'
 
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster'
@@ -57,6 +58,8 @@ import 'leaflet.markercluster/dist/MarkerCluster.css'
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css'
 
 const PAGE = 120
+/** ?lat=&lon= ("show on the map"): the spot to show instead of where most pictures are. */
+const target = mapTarget(route.query)
 
 const mapEl = ref(null)
 const sentinel = ref(null)
@@ -149,7 +152,7 @@ function similar(item) {
 onMounted(() => {
 	// One world, no copies to the left and right, and no zooming out past it.
 	const world = L.latLngBounds([-85, -180], [85, 180])
-	map = L.map(mapEl.value, { maxBounds: world, maxBoundsViscosity: 1, minZoom: 2 }).setView([48.1, 11.5], 4)
+	map = L.map(mapEl.value, { maxBounds: world, maxBoundsViscosity: 1, minZoom: 2 }).setView(target ?? [48.1, 11.5], target ? 16 : 4)
 	L.tileLayer(tileUrl(), {
 		maxZoom: 19,
 		maxNativeZoom: 18, // the tile proxy stops at 18; Leaflet scales those up
@@ -188,7 +191,9 @@ async function loadMarkers() {
 		icon: L.divIcon({ className: 'map__pin', html: `<img src="${thumbnailUrl(m[0])}" loading="lazy" alt="">`, iconSize: [44, 44] }),
 	})))
 	map.addLayer(cluster)
-	map.fitBounds(homeBounds(markers.value), { padding: [20, 20], maxZoom: 12 })
+	if (!target) {
+		map.fitBounds(homeBounds(markers.value), { padding: [20, 20], maxZoom: 12 })
+	}
 	map.on('moveend', refreshArea)
 	refreshArea()
 }

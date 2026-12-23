@@ -17,6 +17,7 @@ use OCA\Glimpse\Service\FolderBrowser;
 use OCA\Glimpse\Service\HiddenFolders;
 use OCA\Glimpse\Service\ImmichException;
 use OCA\Glimpse\Service\MapIndex;
+use OCA\Glimpse\Service\PeopleIndex;
 use OCA\Glimpse\Service\Permissions;
 use OCA\Glimpse\Service\PrivateArea;
 use OCA\Glimpse\Service\SensitiveContent;
@@ -53,6 +54,7 @@ class BrowseController extends Controller {
 		private IL10N $l,
 		private LoggerInterface $logger,
 		private ?HiddenFolders $hiddenFolders = null,
+		private ?PeopleIndex $people = null,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -63,7 +65,7 @@ class BrowseController extends Controller {
 	 */
 	#[NoAdminRequired]
 	public function timeline(int $page = 1, string $before = '', string $type = '', string $after = '', string $person = '', int $seen = 0): Response {
-		return $this->guard(function () use ($page, $before, $type, $after, $person, $seen) {
+		return $this->guard(fn () => $this->knownPerson($person, function () use ($page, $before, $type, $after, $person, $seen) {
 			if ($person !== '') {
 				if (!preg_match(AssetSearch::UUID, $person)) {
 					return ['items' => [], 'nextPage' => null] + ($page === 1 ? ['years' => []] : []);
@@ -89,7 +91,22 @@ class BrowseController extends Controller {
 				return $res + ['years' => []];
 			}
 			return $res + ['years' => $person !== '' ? $this->assets->personYears($this->uid(), $person, $seenYear) : $this->assets->years($this->uid(), $seenYear)];
-		});
+		}));
+	}
+
+	/**
+	 * Immich rejects a person id it does not know, which would read as "Immich is broken".
+	 * If the user has no such person, say so instead.
+	 */
+	private function knownPerson(string $person, callable $fn): mixed {
+		try {
+			return $fn();
+		} catch (ImmichException $e) {
+			if ($person !== '' && $this->people !== null && !isset($this->people->forUser($this->uid())['people'][$person])) {
+				throw new ImmichException($this->l->t('Person not found'), Http::STATUS_NOT_FOUND);
+			}
+			throw $e;
+		}
 	}
 
 	#[NoAdminRequired]

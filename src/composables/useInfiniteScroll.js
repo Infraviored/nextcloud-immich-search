@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 
 const MARGIN = 800
 
@@ -37,17 +37,30 @@ export function useInfiniteScroll(sentinel, loadMore, { above = false } = {}) {
 		})
 	}
 
-	onMounted(() => {
+	/**
+	 * The sentinel may sit behind a v-if: watch whatever element it is now, if any.
+	 *
+	 * @param {?Element} el the sentinel
+	 */
+	function observe(el) {
+		observer?.disconnect()
+		observer = null
+		if (!el) {
+			return
+		}
 		// The margin only counts on the element that scrolls; on the window it would be cut
 		// off by the app's own scrolling content
-		const root = scrollParent(sentinel.value)
+		const root = scrollParent(el)
 		observer = new IntersectionObserver((e) => {
 			if (e[0].isIntersecting) {
 				loadMore()
 			}
 		}, { root: root === document.scrollingElement ? null : root, rootMargin: MARGIN + 'px' })
-		observer.observe(sentinel.value)
-	})
+		observer.observe(el)
+	}
+
+	onMounted(() => observe(sentinel.value))
+	watch(sentinel, observe, { flush: 'post' })
 	onBeforeUnmount(() => observer?.disconnect())
 
 	return { check }

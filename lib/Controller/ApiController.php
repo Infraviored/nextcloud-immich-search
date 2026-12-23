@@ -12,11 +12,15 @@ namespace OCA\Glimpse\Controller;
 use OCA\Glimpse\AppInfo\Application;
 use OCA\Glimpse\Service\AssetSearch;
 use OCA\Glimpse\Service\Config;
+use OCA\Glimpse\Service\Favorites;
 use OCA\Glimpse\Service\HiddenFolders;
 use OCA\Glimpse\Service\ImmichClient;
 use OCA\Glimpse\Service\ImmichException;
+use OCA\Glimpse\Service\PeopleIndex;
 use OCA\Glimpse\Service\PeopleNames;
+use OCA\Glimpse\Service\Places;
 use OCA\Glimpse\Service\PrivateArea;
+use OCA\Glimpse\Service\SearchFilters;
 use OCA\Glimpse\Service\SensitiveContent;
 use OCA\Glimpse\Service\TagFilter;
 use OCP\AppFramework\Controller;
@@ -49,49 +53,55 @@ class ApiController extends Controller {
 		private IL10N $l,
 		private LoggerInterface $logger,
 		private ?HiddenFolders $hiddenFolders = null,
+		private ?Favorites $favoriteFiles = null,
+		private ?Places $places = null,
+		private ?PeopleIndex $people = null,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
 
-	#[NoAdminRequired]
 	/**
 	 * @param bool $literal take $q as it is; otherwise a person's name at its start or end
 	 *                      becomes the person filter ("Tara beach" = Tara + "beach")
 	 * @param string $tag id of a collaborative tag: only files with it. Alone, it lists them
 	 *                    all, newest first, straight from Nextcloud.
+	 * @param string $after first day, YYYY-MM-DD by local taken time
+	 * @param string $before last day, inclusive
+	 * @param string $place a key from places()
+	 * @param string $favorites "1": only the user's Nextcloud favourites
+	 * @param string $color "rrggbb": order by this colour
+	 * @param string $colorWeight 0 (text only) to 100 (colour only), 50 if empty
 	 */
+	#[NoAdminRequired]
 	#[UserRateLimit(limit: 300, period: 60)]
-	public function search(string $q = '', int $page = 1, string $person = '', string $type = '', bool $literal = false, string $similar = '', string $tag = '', int $seen = 0): JSONResponse {
+	public function search(string $q = '', int $page = 1, string $person = '', string $type = '', bool $literal = false, string $similar = '', string $tag = '', int $seen = 0,
+		string $after = '', string $before = '', string $place = '', string $favorites = '', string $color = '', string $colorWeight = ''): Response {
 		// How many results the client already has: with a filter set, the search ends once all are found
 		$seen = max(0, $seen);
 		$q = trim($q);
-		if ($similar !== '') {
-			return $this->guard(function () use ($page, $type, $similar, $tag, $seen) {
-				$uid = $this->uid();
+		return $this->guard(function () use ($q, $page, $person, $type, $literal, $similar, $tag, $seen, $after, $before, $place, $favorites, $color, $colorWeight) {
+			$filters = SearchFilters::parse($this->l, $after, $before, $place, $favorites, $color, $colorWeight);
+			if ($similar === '' && $q === '' && $person === '' && $tag === '' && !$filters->any()) {
+				return new JSONResponse(['items' => [], 'nextPage' => null]);
+			}
+			$uid = $this->uid();
+			if ($similar !== '') {
 				// Only from a picture the user may see: its embedding says something about it.
 				if (!$this->search->maySee($uid, $similar)) {
 					throw new ImmichException($this->l->t('Not found'), Http::STATUS_NOT_FOUND);
 				}
-				return new JSONResponse($this->private($uid, $this->search->search($uid, '', $page, self::PAGE_SIZE, '', $type, $similar, $this->tagged($uid, $tag, $type), $seen)) + ['person' => null]);
-			});
-		}
-		if ($q === '' && $person === '' && $tag === '') {
-			return new JSONResponse(['items' => [], 'nextPage' => null]);
-		}
-		if ($q === '' && $person === '') {
-			return $this->guard(function () use ($tag, $type) {
-				$uid = $this->uid();
+				$only = $this->restrict($uid, $tag, $type, $filters);
+				return new JSONResponse($this->private($uid, $this->hits($uid, '', $page, '', $type, $similar, $only, $seen, $filters)) + ['person' => null]);
+			}
+			if ($q === '' && $person === '' && !$filters->any()) {
 				try {
 					$res = $this->tagFilter->items($uid, $tag, $type);
 				} catch (\InvalidArgumentException) {
 					throw new ImmichException($this->l->t('Tag not found'), Http::STATUS_NOT_FOUND);
 				}
 				return new JSONResponse($this->private($uid, ['items' => $res['items'], 'nextPage' => null]) + ['person' => null, 'truncated' => $res['truncated']]);
-			});
-		}
-		return $this->guard(function () use ($q, $page, $person, $type, $literal, $tag, $seen) {
-			$uid = $this->uid();
-			$only = $this->tagged($uid, $tag, $type);
+			}
+			$only = $this->restrict($uid, $tag, $type, $filters);
 			$resolved = null;
 			// Private people while locked: not recognised by name, and nothing to show by id
 			$hidden = $this->privateArea->hiddenPeople($uid);
@@ -106,26 +116,65 @@ class ApiController extends Controller {
 				}
 			}
 			// "Only sensitive": straight from the list instead of paging through everything
-			$res = $person === '' && $tag === '' ? $this->sensitive->onlyPage($uid, $q, null, null, $type, $page, self::PAGE_SIZE) : null;
-			return new JSONResponse($this->private($uid, $res ?? $this->search->search($uid, $q, $page, self::PAGE_SIZE, $person, $type, '', $only, $seen)) + ['person' => $resolved]);
+			$res = $person === '' && $tag === '' && !$filters->any() ? $this->sensitive->onlyPage($uid, $q, null, null, $type, $page, self::PAGE_SIZE) : null;
+			return new JSONResponse($this->private($uid, $res ?? $this->knownPerson($uid, $person, fn () => $this->hits($uid, $q, $page, $person, $type, '', $only, $seen, $filters))) + ['person' => $resolved]);
 		});
 	}
 
+	/** Places of the pictures the user may see, most pictures first. */
+	#[NoAdminRequired]
+	public function places(): Response {
+		return $this->guard(fn () => new JSONResponse($this->places?->list($this->uid()) ?? []));
+	}
+
 	/**
-	 * @return ?array<int, true> file ids with the tag, null without a tag; with "only
-	 *                           sensitive" just those (and with the tag)
+	 * Immich rejects a person id it does not know, which would read as "Immich is broken".
+	 * If the user has no such person, say so instead.
 	 */
-	private function tagged(string $uid, string $tag, string $type): ?array {
-		$only = $this->sensitive->onlyFiles($uid);
-		if ($tag === '') {
-			return $only;
-		}
+	private function knownPerson(string $uid, string $person, callable $fn): array {
 		try {
-			$ids = $this->tagFilter->mediaIds($uid, $tag, in_array($type, ['IMAGE', 'VIDEO'], true) ? $type : '');
-		} catch (\InvalidArgumentException) {
-			throw new ImmichException($this->l->t('Tag not found'), Http::STATUS_NOT_FOUND);
+			return $fn();
+		} catch (ImmichException $e) {
+			if ($person !== '' && $this->people !== null && !isset($this->people->forUser($uid)['people'][$person])) {
+				throw new ImmichException($this->l->t('Person not found'), Http::STATUS_NOT_FOUND);
+			}
+			throw $e;
 		}
-		return $only === null ? $ids : array_intersect_key($ids, $only);
+	}
+
+	private function hits(string $uid, string $q, int $page, string $person, string $type, string $similar, ?array $only, int $seen, SearchFilters $f): array {
+		return $f->color === ''
+			? $this->search->search($uid, $q, $page, self::PAGE_SIZE, $person, $type, $similar, $only, $seen, $f->after, $f->before)
+			: $this->search->searchByColor($uid, $f->color, $f->colorWeight, $q, $page, self::PAGE_SIZE, $person, $type, $similar, $only, $seen, $f->after, $f->before);
+	}
+
+	/**
+	 * @return ?array<int, true> the files to search in: those with the tag, the favourites, of
+	 *                           the place, and with "only sensitive" those; null for all
+	 */
+	private function restrict(string $uid, string $tag, string $type, SearchFilters $filters): ?array {
+		$sets = [];
+		if (($only = $this->sensitive->onlyFiles($uid)) !== null) {
+			$sets[] = $only;
+		}
+		$type = in_array($type, ['IMAGE', 'VIDEO'], true) ? $type : '';
+		if ($tag !== '') {
+			try {
+				$sets[] = $this->tagFilter->mediaIds($uid, $tag, $type);
+			} catch (\InvalidArgumentException) {
+				throw new ImmichException($this->l->t('Tag not found'), Http::STATUS_NOT_FOUND);
+			}
+		}
+		if ($filters->favorites) {
+			$sets[] = $this->favoriteFiles?->mediaIds($uid, $type) ?? [];
+		}
+		if ($filters->place !== '') {
+			$sets[] = $this->places?->fileIds($uid, $filters->place) ?? throw new ImmichException($this->l->t('Unknown place'), Http::STATUS_BAD_REQUEST);
+		}
+		if ($sets === []) {
+			return null;
+		}
+		return count($sets) === 1 ? $sets[0] : array_intersect_key(...$sets);
 	}
 
 	/**

@@ -7,6 +7,7 @@ import { showSuccess, showWarning } from '@nextcloud/dialogs'
 import { addToAlbum, createAlbum, shareAlbum } from '../albums.js'
 import { deleteFiles, favorite, tagFiles } from '../api.js'
 import { n } from '../l10n.js'
+import { showTrashed } from '../trash.js'
 import { useAction } from './useAction.js'
 
 /**
@@ -77,7 +78,7 @@ export function usePictureActions() {
 	async function remove(fileIds) {
 		const res = await act(() => deleteFiles(fileIds))
 		if (res) {
-			report(res, n('{count} file moved to the trash bin', '{count} files moved to the trash bin', res.done, { count: res.done }))
+			showTrashed(res)
 		}
 		return res
 	}

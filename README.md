@@ -285,12 +285,12 @@ are lost. Glimpse can carry each move in Nextcloud over to Immich's database. To
 If the database cannot be reached, moving still works. Immich just analyses the picture again
 at its next scan.
 
-The same role also serves *Sensitive pictures* (below), which reads Immich's search embeddings.
-For that, give it read access to them as well:
+The same role also serves *Sensitive pictures* (below) and searches inside a place, the favorites or a
+tag, which read Immich's search embeddings. For that, give it read access to them as well:
 
 ```sql
 GRANT SELECT ON smart_search TO nextcloud_moves;
-GRANT SELECT ("originalFileName", "deletedAt", type, "fileCreatedAt", "localDateTime") ON asset TO nextcloud_moves;
+GRANT SELECT ("originalFileName", "deletedAt", type, "fileCreatedAt", "localDateTime", visibility, width, height, thumbhash) ON asset TO nextcloud_moves;
 ```
 
 ## Configuration

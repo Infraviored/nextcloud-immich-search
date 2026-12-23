@@ -69,7 +69,7 @@ class SensitiveContent {
 	private array $cache = [];
 	/** @var array<string, array> */
 	private array $filterCache = [];
-	private ?string $model = null;
+	private SearchModel $searchModel;
 
 	public function __construct(
 		private Config $config,
@@ -78,7 +78,7 @@ class SensitiveContent {
 		private ImmichClient $immich,
 		private AssetSearch $assets,
 		private IRootFolder $rootFolder,
-		private IClientService $clients,
+		IClientService $clients,
 		private IConfig $ncConfig,
 		private PrivateArea $privateArea,
 		IAppDataFactory $appDataFactory,
@@ -88,6 +88,7 @@ class SensitiveContent {
 		private ?IUserManager $userManager = null,
 	) {
 		$this->appData = $appDataFactory->get(Application::APP_ID);
+		$this->searchModel = new SearchModel($config, $immich, $clients);
 	}
 
 	/** The admin allows it. */
@@ -1056,7 +1057,7 @@ class SensitiveContent {
 		$model = null;
 		try {
 			$model = $this->model();
-			$this->embed($model, 'a photo');
+			$this->searchModel->embed('a photo');
 			$ml = null;
 		} catch (\Throwable $e) {
 			$ml = $e->getMessage();
@@ -1359,14 +1360,7 @@ class SensitiveContent {
 	}
 
 	private function model(): string {
-		if ($this->model === null) {
-			$ml = $this->immich->json('GET', '/system-config')['machineLearning'] ?? [];
-			if (!($ml['enabled'] ?? true) || !($ml['clip']['enabled'] ?? true)) {
-				throw new \RuntimeException('Smart search is turned off in Immich');
-			}
-			$this->model = (string)($ml['clip']['modelName'] ?? '') ?: throw new \RuntimeException('Immich did not say which search model it uses');
-		}
-		return $this->model;
+		return $this->searchModel->name();
 	}
 
 	/** A term's vector, cached per model and term. @return list<float> */
@@ -1380,28 +1374,9 @@ class SensitiveContent {
 			}
 		} catch (NotFoundException) {
 		}
-		$vector = $this->embed($model, $text);
+		$vector = $this->searchModel->embed($text);
 		$folder->newFile($key, json_encode($vector));
 		return $vector;
-	}
-
-	/** A text as Immich's machine-learning service encodes it for search. @return list<float> */
-	private function embed(string $model, string $text): array {
-		$base = rtrim((string)$this->config->get('ml_ping_url'), '/');
-		if ($base === '') {
-			throw new \RuntimeException('The address of Immich\'s machine-learning service is not set (Settings → Connection)');
-		}
-		$resp = $this->clients->newClient()->post($base . '/predict', [
-			'form_params' => ['entries' => json_encode(['clip' => ['textual' => ['modelName' => $model]]]), 'text' => $text],
-			'timeout' => 120,
-			'nextcloud' => ['allow_local_address' => true],
-		]);
-		$clip = json_decode((string)$resp->getBody(), true)['clip'] ?? null;
-		$vector = is_string($clip) ? json_decode($clip, true) : $clip;
-		if (!is_array($vector) || $vector === []) {
-			throw new \RuntimeException('The machine-learning service returned no vector');
-		}
-		return array_map('floatval', $vector);
 	}
 
 	/** @return array<int, bool> */

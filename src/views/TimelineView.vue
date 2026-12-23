@@ -117,8 +117,8 @@ const years = ref([])
 const memories = ref([])
 const openMemory = ref(null)
 const nextPage = ref(1)
-/** ?at=YYYY-MM-DD ("show in timeline"): start at that day instead of today. */
-const before = ref(timelineStart(route.query.at))
+/** ?date=YYYY-MM-DD (or ?at=, "show in timeline"): start at that day instead of today. */
+const before = ref(timelineStart(route.query.date || route.query.at))
 const loading = ref(false)
 const error = ref('')
 /** The request in flight; a reload aborts it, so an old answer can never be appended. */

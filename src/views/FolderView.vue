@@ -20,6 +20,17 @@
 				</NcButton>
 			</template>
 			<span class="folders__spacer" />
+			<NcButton
+				v-if="!loading && !data.private && !error"
+				variant="tertiary"
+				size="small"
+				:href="filesFolderUrl(data.path)"
+				target="_blank">
+				<template #icon>
+					<NcIconSvgWrapper :path="mdiOpenInNew" />
+				</template>
+				{{ t('Open in Nextcloud') }}
+			</NcButton>
 			<!-- Locked, the server does not say which folders are private: no toggle then. -->
 			<NcButton
 				v-if="data.path !== '/' && privateState.listsKnown"
@@ -87,7 +98,7 @@
 </template>
 
 <script setup>
-import { mdiFolderOutline, mdiHomeOutline, mdiLock, mdiLockOpenVariantOutline } from '@mdi/js'
+import { mdiFolderOutline, mdiHomeOutline, mdiLock, mdiLockOpenVariantOutline, mdiOpenInNew } from '@mdi/js'
 import { showError } from '@nextcloud/dialogs'
 import { computed, onMounted, ref } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -95,7 +106,7 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import MediaBrowser from '../components/MediaBrowser.vue'
-import { errorMessage, folder, getHiddenFolders, setHiddenFolders } from '../api.js'
+import { errorMessage, filesFolderUrl, folder, getHiddenFolders, setHiddenFolders } from '../api.js'
 import { hiddenFoldersState } from '../hiddenFolders.js'
 import { n, t } from '../l10n.js'
 import { isPrivateFolder, privateState, setPrivateLists, togglePrivate } from '../private.js'

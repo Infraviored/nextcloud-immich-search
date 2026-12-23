@@ -42,10 +42,10 @@
 					</label>
 				</div>
 				<div class="dup__actions">
-					<NcButton variant="primary" :disabled="busy || !keep[g.id].size || keep[g.id].size === g.items.length" @click="resolve(g)">
+					<NcButton variant="primary" :disabled="busy || !keep[g.id].size || keep[g.id].size === g.items.length" @click="asking = { group: g, remove: true }">
 						{{ n('Delete {count} picture', 'Delete {count} pictures', g.items.length - keep[g.id].size, { count: g.items.length - keep[g.id].size }) }}
 					</NcButton>
-					<NcButton variant="tertiary" :disabled="busy" @click="dismiss(g)">
+					<NcButton variant="tertiary" :disabled="busy" @click="asking = { group: g, remove: false }">
 						{{ t('Not duplicates') }}
 					</NcButton>
 				</div>
@@ -54,20 +54,31 @@
 				{{ t('Show more') }}
 			</NcButton>
 		</template>
+		<NcDialog
+			v-if="asking"
+			:name="asking.remove
+				? n('Delete {count} file?', 'Delete {count} files?', doomed(asking.group).length, { count: doomed(asking.group).length })
+				: t('Mark as not duplicates?')"
+			:message="asking.remove
+				? t('They go to the Nextcloud trash bin and can be restored from there.')
+				: t('This group no longer shows up as duplicates, for everyone. Nothing is deleted.')"
+			:buttons="askButtons"
+			@closing="asking = null" />
 	</div>
 </template>
 
 <script setup>
 import { mdiContentDuplicate } from '@mdi/js'
-import { showSuccess, showWarning } from '@nextcloud/dialogs'
 import { computed, onMounted, reactive, ref } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
+import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import { deleteFiles, dismissDuplicate, duplicates, errorMessage, thumbnailUrl } from '../api.js'
 import { useAction } from '../composables/useAction.js'
 import { n, t } from '../l10n.js'
+import { showTrashed } from '../trash.js'
 import { openInViewer } from '../viewer.js'
 
 const groups = ref([])
@@ -76,6 +87,8 @@ const limit = ref(20)
 const loading = ref(true)
 const error = ref('')
 const { busy, act } = useAction()
+/** The confirmation open right now: {group, remove: delete the unmarked, or dismiss} */
+const asking = ref(null)
 
 const shown = computed(() => groups.value.slice(0, limit.value))
 
@@ -104,17 +117,28 @@ function open(item) {
 	})
 }
 
+/**
+ * The pictures of a group that are not marked to keep.
+ *
+ * @param {object} g the group
+ */
+function doomed(g) {
+	return g.items.filter((i) => !keep[g.id].has(i.fileId)).map((i) => i.fileId)
+}
+
+const askButtons = computed(() => [
+	{ label: t('Cancel'), callback: () => { asking.value = null } },
+	asking.value?.remove
+		? { label: t('Delete'), variant: 'error', callback: () => resolve(asking.value.group) }
+		: { label: t('Not duplicates'), variant: 'primary', callback: () => dismiss(asking.value.group) },
+])
+
 async function resolve(g) {
-	const ids = g.items.filter((i) => !keep[g.id].has(i.fileId)).map((i) => i.fileId)
-	const res = await act(() => deleteFiles(ids))
+	const res = await act(() => deleteFiles(doomed(g)))
 	if (!res) {
 		return
 	}
-	if (res.failed.length) {
-		showWarning(n('{count} not allowed', '{count} not allowed', res.failed.length, { count: res.failed.length }))
-	} else {
-		showSuccess(n('{count} file moved to the trash bin', '{count} files moved to the trash bin', res.done, { count: res.done }))
-	}
+	showTrashed(res)
 	groups.value = groups.value.filter((x) => x.id !== g.id)
 }
 
