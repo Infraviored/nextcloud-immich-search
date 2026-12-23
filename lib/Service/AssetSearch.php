@@ -437,7 +437,7 @@ class AssetSearch {
 			$body['order'] = 'desc';
 			$body['visibility'] = 'timeline';
 		}
-		return $this->immich->json('POST', $endpoint, $body)['assets'] ?? [];
+		return $this->immich->json('POST', $endpoint, $body, ImmichClient::SEARCH_TIMEOUT)['assets'] ?? [];
 	}
 
 	/**

@@ -54,6 +54,30 @@ class ImmichClientTest extends TestCase {
 		$this->client(200, '<html>Proxy login</html>')->jsonWith('http://immich', 'k', 'GET', '/search');
 	}
 
+	public static function transportErrors(): array {
+		return [
+			'model still loading' => ['cURL error 28: Operation timed out after 55001 milliseconds with 0 bytes received', 'Immich is taking too long to answer. Try again in a moment.'],
+			'host does not answer' => ['cURL error 28: Connection timed out after 5000 milliseconds', 'Immich is not reachable'],
+			'refused' => ['cURL error 7: Failed to connect to immich port 2283', 'Immich is not reachable'],
+		];
+	}
+
+	#[DataProvider('transportErrors')]
+	public function testTellsASlowAnswerFromNoConnection(string $curl, string $message): void {
+		$http = $this->createMock(IClient::class);
+		$http->expects($this->once())->method('post')
+			->with($this->anything(), $this->callback(fn (array $o) => $o['timeout'] === ImmichClient::SEARCH_TIMEOUT))
+			->willThrowException(new \RuntimeException($curl));
+		$service = $this->createMock(IClientService::class);
+		$service->method('newClient')->willReturn($http);
+		$l = $this->createMock(IL10N::class);
+		$l->method('t')->willReturnArgument(0);
+		$client = new ImmichClient($this->createMock(Config::class), $service, $l, $this->createMock(LoggerInterface::class));
+		$this->expectException(ImmichException::class);
+		$this->expectExceptionMessage($message);
+		$client->jsonWith('http://immich', 'k', 'POST', '/search/smart', [], ImmichClient::SEARCH_TIMEOUT);
+	}
+
 	public function testAllowsTheLocalAddressTheAdminSet(): void {
 		$resp = $this->createMock(IResponse::class);
 		$resp->method('getStatusCode')->willReturn(200);

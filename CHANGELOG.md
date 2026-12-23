@@ -3,6 +3,12 @@
 All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/), versions follow
 `appinfo/info.xml`.
 
+## [4.14.1] - 2026-12-23
+
+### Fixed
+- The first search after a pause no longer fails while Immich is still loading its search model: it
+  waits up to 55 instead of 30 seconds, and a slow answer is no longer reported as "not reachable".
+
 ## [4.14.0] - 2026-11-21
 
 ### Added

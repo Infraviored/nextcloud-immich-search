@@ -219,6 +219,7 @@ OC.L10N.register(
         "Immich answered with HTTP %s": "Immich antwortet mit HTTP %s",
         "Immich gave an answer that could not be read": "Immich hat eine unlesbare Antwort geschickt",
         "Immich is not reachable": "Immich ist nicht erreichbar",
+        "Immich is taking too long to answer. Try again in a moment.": "Immich braucht gerade zu lange. Versuchen Sie es gleich noch einmal.",
         "Immich rejected the API key (HTTP %s)": "Immich lehnt den API-Schlüssel ab (HTTP %s)",
         "Immich skips these entirely – no analysis, no results. Changes are applied to all libraries and start a scan.": "Immich überspringt sie ganz – keine Analyse, keine Treffer. Änderungen gelten für alle Bibliotheken und starten einen Scan.",
         "Include videos by default": "Videos standardmäßig einschließen",
