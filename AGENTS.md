@@ -76,8 +76,12 @@ Setting up a server rather than changing the code? Follow `SETUP.md`.
   and `AssetSearch` maps hits back to the video opened at that moment. Settings: `video_scenes`
   (bool) and `video_scenes_hours` (night window, default `2-7`).
 - `MoveTracker`: see below.
-- `ImmichDb`: the optional connection to Immich's database, shared by `MoveTracker` and
-  `SensitiveContent`. Statement timeout per call (`pdo('120s')`).
+- `SetRanking`: ranks a set of files (place, favourites, tag) by text, picture or date in Immich's
+  database, stills of its videos included. Without that connection `AssetSearch` pages through
+  Immich's hits instead, which is slow and incomplete for small sets.
+- `SearchModel`: the model Immich searches with, and texts encoded by its ML service.
+- `ImmichDb`: the optional connection to Immich's database, shared by `MoveTracker`,
+  `SetRanking` and `SensitiveContent`. Statement timeout per call (`pdo('120s')`).
 - `SensitiveContent`, `SensitiveModel`: optional nudity recognition. Admin setting
   `sensitive_detection`, user prefs `sensitive_enabled` / `sensitive_mode` (`all`, `hide`,
   `only`) / `sensitive_badge` / `sensitive_threshold`. A logistic regression on Immich's
@@ -137,7 +141,7 @@ Setting up a server rather than changing the code? Follow `SETUP.md`.
 
 Tested against Immich 3.2. The API key needs permission "all".
 
-**Optional direct Immich DB** (`ImmichDb`; `MoveTracker`, `Listener/TrackMoves`, `SensitiveContent`)
+**Optional direct Immich DB** (`ImmichDb`; `MoveTracker`, `Listener/TrackMoves`, `SensitiveContent`, `SetRanking`)
 
 - Immich has no API to change an asset's path, so a moved file would be re-imported and
   re-analysed. When `immich_db` is configured (occ only: `glimpse:configure --db-*`), each
@@ -146,7 +150,7 @@ Tested against Immich 3.2. The API key needs permission "all".
   with 5 s / 2 s timeouts.
 - It never breaks a move. Failures are logged, and Immich re-analyses at its next scan.
 - Moves that change the owner are ignored.
-- Sensitive pictures only read: `smart_search` and a few `asset` columns (`check()` tests them).
+- Sensitive pictures and `SetRanking` only read: `smart_search` and a few `asset` columns (`check()` tests them).
 - The minimal role and grants are in `README.md`.
 
 ## Frontend

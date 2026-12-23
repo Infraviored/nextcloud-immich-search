@@ -3,6 +3,15 @@
 All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/), versions follow
 `appinfo/info.xml`.
 
+## [4.15.1] - 2026-12-23
+
+### Fixed
+- A text search inside a place, the favorites or a tag is fast and complete, also for places with only
+  a few pictures (needs the optional connection to Immich's database).
+
+### Changed
+- The info sheet shows the picture's details first.
+
 ## [4.15.0] - 2026-12-23
 
 ### Added
