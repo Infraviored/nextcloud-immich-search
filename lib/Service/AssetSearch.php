@@ -79,6 +79,7 @@ class AssetSearch {
 		private IUserManager $users,
 		ICacheFactory $cacheFactory,
 		private IShareManager $shares,
+		private ?SetRanking $sets = null,
 	) {
 		// "_v2": grants hold the file id now; older entries (just 1) must not count
 		$this->grants = $cacheFactory->createDistributed('glimpse_grants_v2');
@@ -113,6 +114,10 @@ class AssetSearch {
 	 *                                                   does not get a string of empty pages.
 	 */
 	public function search(string $uid, string $q, int $page, int $size, string $person = '', string $type = '', string $similar = '', ?array $onlyFiles = null, int $seen = 0, string $after = '', string $before = ''): array {
+		$inSet = $this->inSet($q, $person, $type, $similar, $onlyFiles, $after, $before);
+		if ($inSet !== null) {
+			return $this->fromOrder($uid, self::videosOnce($inSet), $page, $size, $similar, $onlyFiles, $seen, $after, $before);
+		}
 		$within = $this->within($uid, $after, $before, $onlyFiles);
 		return $this->collect($uid, $page, $size, fn (int $p, int $s) => $this->immichPage($q, $p, $s, $person, $type, $similar, $within), $similar, $onlyFiles, true, $seen, $this->scenesToo($q, $type, $similar) ? self::VIDEO_PAGE_SIZE : null, $after, $before);
 	}
@@ -131,15 +136,54 @@ class AssetSearch {
 		if ($onlyFiles === []) {
 			return ['items' => [], 'nextPage' => null];
 		}
-		$size = max(1, min(200, $size));
-		$offset = max(1, $page) - 1;
-		$key = $uid . '/' . hash('sha256', json_encode([$color, $weight, $q, $person, $type, $similar, $after, $before, $onlyFiles !== null]));
+		$set = $onlyFiles === null ? null : md5(implode(',', array_keys($onlyFiles)));
+		$key = $uid . '/' . hash('sha256', json_encode([$color, $weight, $q, $person, $type, $similar, $after, $before, $set]));
 		// The first page always ranks afresh
-		$order = $offset > 0 ? $this->colors->get($key) : null;
+		$order = $page > 1 ? $this->colors->get($key) : null;
 		if (!is_array($order)) {
 			$order = $this->colorOrder($uid, $color, $weight, $q, $person, $type, $similar, $onlyFiles, $after, $before);
 			$this->colors->set($key, $order, self::COLOR_TTL);
 		}
+		return $this->fromOrder($uid, $order, $page, $size, $similar, $onlyFiles, $seen, $after, $before);
+	}
+
+	/**
+	 * The files of a set in order, if the set can be ranked by itself (SetRanking); else null.
+	 *
+	 * @return ?list<array> Immich assets, a video possibly several times
+	 */
+	private function inSet(string $q, string $person, string $type, string $similar, ?array $onlyFiles, string $after, string $before, bool $colors = false): ?array {
+		if ($onlyFiles === null || $onlyFiles === [] || $person !== '' || ($similar !== '' && !preg_match(self::UUID, $similar))) {
+			return null;
+		}
+		$assets = $this->sets?->assets($onlyFiles, $q, $similar, $type, $colors);
+		return $assets === null || ($after === '' && $before === '') ? $assets
+			: array_values(array_filter($assets, fn (array $a) => $this->onDays(['date' => $a['localDateTime']], $after, $before)));
+	}
+
+	/** A video and its stills stand for one thing: the first of them stays. */
+	private static function videosOnce(array $assets): array {
+		$order = [];
+		$seen = [];
+		foreach ($assets as $a) {
+			$of = VideoScenes::parseName((string)($a['originalFileName'] ?? ''))[0] ?? $a['id'];
+			if (!isset($seen[$of])) {
+				$seen[$of] = true;
+				unset($a['thumbhash']);
+				$order[] = $a;
+			}
+		}
+		return $order;
+	}
+
+	/**
+	 * One page of a finished order; $page is a position in it.
+	 *
+	 * @param list<array> $order Immich assets
+	 */
+	private function fromOrder(string $uid, array $order, int $page, int $size, string $similar, ?array $onlyFiles, int $seen, string $after, string $before): array {
+		$size = max(1, min(200, $size));
+		$offset = max(1, $page) - 1;
 		$items = [];
 		$count = count($order);
 		for ($i = $offset; $i < $count && count($items) < $size; $i++) {
@@ -160,19 +204,22 @@ class AssetSearch {
 	/** @return list<array> Immich assets (only what visibleItem needs), best first, a video once */
 	private function colorOrder(string $uid, string $color, int $weight, string $q, string $person, string $type, string $similar, ?array $onlyFiles, string $after, string $before): array {
 		$ranked = $q !== '' || $similar !== '';
-		$within = $this->within($uid, $after, $before, $onlyFiles);
-		// A set of files keeps only a few of the hits, so look further then
-		$want = self::COLOR_PAGE_SIZE * ($ranked && $onlyFiles === null ? 1 : self::COLOR_PAGES);
-		$fields = array_flip(['id', 'type', 'originalPath', 'originalFileName', 'originalMimeType', 'width', 'height', 'localDateTime', 'fileCreatedAt', 'thumbhash']);
-		$assets = [];
-		for ($i = 0, $next = 1; $i < self::COLOR_PAGES && $next !== null && count($assets) < $want; $i++) {
-			$res = $this->immichPage($q, $next, self::COLOR_PAGE_SIZE, $person, $type, $similar, $within);
-			foreach ($res['items'] ?? [] as $a) {
-				$assets[] = array_intersect_key($a, $fields);
+		$assets = $this->inSet($q, $person, $type, $similar, $onlyFiles, $after, $before, true);
+		if ($assets === null) {
+			$within = $this->within($uid, $after, $before, $onlyFiles);
+			// A set of files keeps only a few of the hits, so look further then
+			$want = self::COLOR_PAGE_SIZE * ($ranked && $onlyFiles === null ? 1 : self::COLOR_PAGES);
+			$fields = array_flip(['id', 'type', 'originalPath', 'originalFileName', 'originalMimeType', 'width', 'height', 'localDateTime', 'fileCreatedAt', 'thumbhash']);
+			$assets = [];
+			for ($i = 0, $next = 1; $i < self::COLOR_PAGES && $next !== null && count($assets) < $want; $i++) {
+				$res = $this->immichPage($q, $next, self::COLOR_PAGE_SIZE, $person, $type, $similar, $within);
+				foreach ($res['items'] ?? [] as $a) {
+					$assets[] = array_intersect_key($a, $fields);
+				}
+				$next = isset($res['nextPage']) ? (int)$res['nextPage'] : null;
 			}
-			$next = isset($res['nextPage']) ? (int)$res['nextPage'] : null;
+			$assets = array_slice($assets, 0, $want);
 		}
-		$assets = array_slice($assets, 0, $want);
 		$score = ColorRank::scorer($color);
 		$w = $ranked ? $weight / 100 : 1.0;
 		$n = count($assets);
@@ -181,19 +228,7 @@ class AssetSearch {
 			$scores[$rank] = (1 - $w) * (1 - $rank / $n) + $w * $score($a['thumbhash'] ?? null);
 		}
 		arsort($scores); // stable: equal scores stay in Immich's order
-		$order = [];
-		$videos = [];
-		foreach (array_keys($scores) as $rank) {
-			$a = $assets[$rank];
-			// A video and its stills stand for one thing: the best of them stays
-			$of = VideoScenes::parseName((string)($a['originalFileName'] ?? ''))[0] ?? $a['id'];
-			if (!isset($videos[$of])) {
-				$videos[$of] = true;
-				unset($a['thumbhash']);
-				$order[] = $a;
-			}
-		}
-		return $order;
+		return self::videosOnce(array_map(fn (int $rank) => $assets[$rank], array_keys($scores)));
 	}
 
 	/**
