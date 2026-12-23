@@ -93,8 +93,8 @@
 					</template>
 				</NcEmptyContent>
 				<SearchView v-else-if="route.name === 'search'" :key="searchKey + version" :people="peopleState.people" />
-				<TimelineView v-else-if="route.name === 'timeline'" :key="'t' + (route.query.at || '') + version" />
-				<MapView v-else-if="route.name === 'map'" :key="'m' + version" />
+				<TimelineView v-else-if="route.name === 'timeline'" :key="'t' + (route.query.date || route.query.at || '') + version" />
+				<MapView v-else-if="route.name === 'map'" :key="'m' + (route.query.lat || '') + ',' + (route.query.lon || '') + version" />
 				<FolderView v-else-if="route.name === 'folders'" :key="'f' + version" />
 				<PeopleView v-else-if="route.name === 'people'" :key="'p' + version" />
 				<PersonView v-else-if="route.name === 'person'" :id="route.id" :key="route.id + version" />

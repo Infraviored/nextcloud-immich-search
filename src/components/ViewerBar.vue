@@ -71,22 +71,23 @@
 				</template>
 
 				<div class="viewer-sheet__rows">
-					<div class="viewer-sheet__folder">
-						<button type="button" class="viewer-sheet__row" @click="go('/folders', { path: folder })">
-							<span class="viewer-sheet__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="folderIcon" /></svg></span>
-							<span class="viewer-sheet__text">
-								<span class="viewer-sheet__title">{{ item.name }}</span>
-								<span class="viewer-sheet__subtitle">{{ folder }}</span>
-							</span>
-						</button>
-						<a
-							class="viewer-sheet__files"
-							:href="folderUrl(item)"
-							:title="t('Show in Files')"
-							:aria-label="t('Show in Files')">
-							<NcIconSvgWrapper :path="mdiOpenInNew" :size="20" />
-						</a>
-					</div>
+					<button type="button" class="viewer-sheet__row" @click="go('/folders', { path: folder })">
+						<span class="viewer-sheet__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="folderIcon" /></svg></span>
+						<span class="viewer-sheet__text">
+							<span class="viewer-sheet__title">{{ item.name }}</span>
+							<span class="viewer-sheet__subtitle">{{ folder }}</span>
+						</span>
+					</button>
+					<a
+						class="viewer-sheet__row"
+						:href="fileUrl(item.fileId)"
+						target="_blank"
+						rel="noopener">
+						<span class="viewer-sheet__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="mdiOpenInNew" /></svg></span>
+						<span class="viewer-sheet__text">
+							<span class="viewer-sheet__title">{{ t('Open in Nextcloud') }}</span>
+						</span>
+					</a>
 					<button
 						v-for="r in sheetRows"
 						:key="r.key"
@@ -99,8 +100,24 @@
 						</span>
 					</button>
 				</div>
+
+				<template v-if="details.length">
+					<h3 class="viewer-sheet__heading viewer-sheet__heading--details">
+						{{ t('Details') }}
+					</h3>
+					<dl class="viewer-sheet__details">
+						<template v-for="d in details" :key="d.key">
+							<dt>{{ d.label }}</dt>
+							<dd>{{ d.value }}</dd>
+						</template>
+					</dl>
+				</template>
 			</section>
 
+			<ShareDialog
+				v-if="dialog === 'share'"
+				:item="item"
+				@close="dialog = null" />
 			<TagDialog
 				v-if="dialog === 'tag'"
 				:count="1"
@@ -128,23 +145,24 @@
 </template>
 
 <script setup>
-import { mdiFolderEyeOutline, mdiFolderOffOutline, mdiOpenInNew } from '@mdi/js'
+import { mdiCalendarMonthOutline, mdiFolderEyeOutline, mdiFolderOffOutline, mdiHeart, mdiMapMarkerOutline, mdiOpenInNew } from '@mdi/js'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import { loadState } from '@nextcloud/initial-state'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
-import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import AlbumDialog from './AlbumDialog.vue'
+import ShareDialog from './ShareDialog.vue'
 import TagDialog from './TagDialog.vue'
-import { errorMessage, excludeFolder, faceUrl, getFaces, publicLink } from '../api.js'
+import { errorMessage, excludeFolder, faceUrl, fileInfo, fileUrl, getFaces } from '../api.js'
 import { usePictureActions } from '../composables/usePictureActions.js'
 import { useTransfer } from '../composables/useTransfer.js'
+import { detailRows } from '../details.js'
 import { hideFolder } from '../hiddenFolders.js'
 import { n, t } from '../l10n.js'
 import { albumIcon, copyIcon, deleteIcon, downloadIcon, favoriteIcon, folderIcon, infoIcon, moveIcon, sensitiveIcon, shareIcon, similarIcon, tagIcon } from '../materialIcons.js'
 import { navigate } from '../router.js'
 import { markItems, sensitiveOn } from '../sensitive.js'
-import { closeViewer, downloadUrl, folderUrl, viewerState } from '../viewer.js'
+import { closeViewer, downloadUrl, viewerState } from '../viewer.js'
 
 const page = loadState('glimpse', 'page', { photosEnabled: false, isAdmin: false })
 const { setFavorite, tag, album, remove } = usePictureActions()
@@ -159,17 +177,45 @@ const people = ref([])
 
 const folder = computed(() => item.value?.path ? item.value.path.slice(0, item.value.path.lastIndexOf('/')) || '/' : '/')
 
+/** What /info says about the picture shown; null while loading, or if it does not answer. */
+const meta = ref(null)
+watch(() => item.value?.fileId, async (fileId) => {
+	meta.value = null
+	if (!fileId) {
+		return
+	}
+	try {
+		const res = await fileInfo(fileId)
+		if (item.value?.fileId === fileId) {
+			meta.value = res
+		}
+	} catch {
+		// the sheet shows what the list knows
+	}
+}, { immediate: true })
+
+const details = computed(() => detailRows(meta.value))
+/** When it was taken; without Immich's answer only an Immich item's date is that. */
+const takenDate = computed(() => meta.value?.date ?? (item.value?.id ? item.value.date : null))
+
 // Immich's local time comes as if it were UTC: read it back as such, not shifted
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeZone: 'UTC' })
 const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: 'short', timeZone: 'UTC' })
 const taken = computed(() => {
-	const d = item.value?.date ? new Date(item.value.date) : null
+	const date = takenDate.value ?? item.value?.date
+	const d = date ? new Date(date) : null
 	return d && !isNaN(d) ? { date: dateFormat.format(d), time: timeFormat.format(d) } : null
 })
 
 const barActions = computed(() => [
-	{ key: 'share', icon: shareIcon, label: t('Share'), run: share },
-	{ key: 'favorite', icon: favoriteIcon, label: t('Favorite'), run: () => setFavorite([item.value.fileId], true) },
+	{ key: 'share', icon: shareIcon, label: t('Share'), run: () => { dialog.value = 'share' } },
+	{
+		key: 'favorite',
+		icon: meta.value?.favorite ? mdiHeart : favoriteIcon,
+		label: t('Favorite'),
+		pressed: meta.value ? meta.value.favorite : undefined,
+		run: toggleFavorite,
+	},
 	{ key: 'similar', icon: similarIcon, label: t('Similar'), run: similar, disabled: !item.value.id },
 	{ key: 'info', icon: infoIcon, label: t('Info'), run: () => { info.value = true } },
 	// Only with sensitive content turned on: a toggle, lit while the picture counts as sensitive
@@ -184,6 +230,8 @@ const barActions = computed(() => [
 ].filter(Boolean))
 
 const sheetRows = computed(() => [
+	takenDate.value && { key: 'timeline', icon: mdiCalendarMonthOutline, label: t('Show this day in the timeline'), run: () => go('/timeline', { date: takenDate.value.slice(0, 10) }) },
+	typeof meta.value?.lat === 'number' && typeof meta.value?.lon === 'number' && { key: 'map', icon: mdiMapMarkerOutline, label: t('Show on the map'), run: () => go('/map', { lat: meta.value.lat, lon: meta.value.lon }) },
 	item.value.id && { key: 'similar', icon: similarIcon, label: t('Show similar photos'), run: similar },
 	{ key: 'download', icon: downloadIcon, label: t('Download'), run: download },
 	{ key: 'move', icon: moveIcon, label: t('Move to folder …'), run: () => transfer('move') },
@@ -299,34 +347,12 @@ function gone(fileId, onRemoved = viewerState.onRemoved) {
 	closeViewer()
 }
 
-/** A public link: through the device's share sheet where there is one, else to the clipboard. */
-async function share() {
-	const current = item.value
-	try {
-		const link = await publicLink(current.path)
-		if (navigator.share) {
-			try {
-				await navigator.share({ title: current.name, url: link })
-				return
-			} catch (e) {
-				if (e?.name === 'AbortError') {
-					return
-				}
-				// no share sheet after all: copy instead
-			}
-		}
-		if (navigator.clipboard?.writeText) {
-			try {
-				await navigator.clipboard.writeText(link)
-				showSuccess(t('Link copied'))
-				return
-			} catch {
-				// clipboard write denied: prompt instead
-			}
-		}
-		window.prompt(link, link)
-	} catch (e) {
-		showError(t('Could not share: {error}', { error: e?.message ?? String(e) }))
+async function toggleFavorite() {
+	const current = meta.value
+	const on = !current?.favorite
+	const res = await setFavorite([item.value.fileId], on)
+	if (current && res?.done > 0) {
+		current.favorite = on
 	}
 }
 
@@ -613,29 +639,25 @@ body:has(.modal-mask:not(.viewer)) .viewer-bar {
 		}
 	}
 
-	&__folder {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-
-		.viewer-sheet__row {
-			flex: 1;
-			min-width: 0;
-		}
+	&__heading--details {
+		margin-top: 16px;
 	}
 
-	&__files {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 44px;
-		height: 44px;
-		border-radius: 50%;
-		color: var(--g-muted);
+	&__details {
+		display: grid;
+		grid-template-columns: max-content minmax(0, 1fr);
+		gap: 6px 16px;
+		margin: 0;
+		font-size: 14px;
 
-		&:hover, &:focus-visible {
-			background: var(--g-line);
-			color: var(--g-text);
+		dt {
+			color: var(--g-muted);
+		}
+
+		dd {
+			margin: 0;
+			overflow-wrap: anywhere;
+			user-select: text;
 		}
 	}
 
@@ -653,6 +675,7 @@ body:has(.modal-mask:not(.viewer)) .viewer-bar {
 		color: var(--g-text);
 		font-weight: normal;
 		text-align: start;
+		text-decoration: none;
 		cursor: pointer;
 
 		&:hover, &:focus-visible {
@@ -704,6 +727,24 @@ body:has(.modal-mask:not(.viewer)) .viewer-bar {
 
 @keyframes viewer-sheet-in {
 	from { transform: translate(-50%, 100%); }
+}
+
+// Narrow phones: the actions share the width, so Delete stays on screen
+@media (max-width: 440px) {
+	.viewer-bar .viewer-bar__action {
+		flex: 1 1 0;
+		min-width: 0;
+		padding-inline: 0;
+		font-size: 11px;
+		letter-spacing: 0;
+
+		span {
+			max-width: 100%;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {
