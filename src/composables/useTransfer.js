@@ -95,6 +95,9 @@ function pickFolder(mode) {
 		.allowDirectories(true)
 		.addMimeTypeFilter('httpd/unix-directory')
 		.setButtonFactory((nodes, currentPath) => [{
+			label: t('Cancel'),
+			callback: () => {},
+		}, {
 			label: nodes[0] ? t('{label} ({folder})', { label, folder: nodes[0].basename }) : label,
 			variant: 'primary',
 			callback: (picked) => {
