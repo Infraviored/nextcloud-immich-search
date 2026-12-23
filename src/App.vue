@@ -241,10 +241,11 @@ watch(() => (route.name === 'search' ? (route.query.q ?? '') : null), (q) => {
 const searchRun = ref(0)
 const searchKey = computed(() => (route.name === 'search' ? (route.query.similar ?? '') + '/' + searchRun.value : ''))
 
-/** Search for the pill's text; type, person and tag filters stay as they were. */
+/** Search for the pill's text; the filters stay as they were. */
 function search() {
 	const q = searchText.value.trim()
-	const keep = route.name === 'search' ? { type: route.query.type, person: route.query.person, tag: route.query.tag } : {}
+	const { type, person, tag, after, before, place, favorites, color, colorWeight } = route.query
+	const keep = route.name === 'search' ? { type, person, tag, after, before, place, favorites, color, colorWeight } : {}
 	navigate('/', { ...keep, q })
 	searchRun.value++
 }

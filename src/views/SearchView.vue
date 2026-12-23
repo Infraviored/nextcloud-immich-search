@@ -56,6 +56,7 @@
 					{{ opt.label }}
 				</button>
 			</div>
+			<FilterChips ref="chips" :filters="filters" @change="setFilters" />
 		</div>
 		<!-- Nothing asked yet: the people to start from, as in the app -->
 		<section v-if="idle && faces.length" class="search__people">
@@ -122,6 +123,14 @@
 				<template #icon>
 					<NcIconSvgWrapper :path="emptyState.icon" />
 				</template>
+				<template v-if="error || (!idle && activeFilters.length)" #action>
+					<NcButton v-if="error" variant="primary" @click="retry">
+						{{ t('Try again') }}
+					</NcButton>
+					<NcButton v-if="activeFilters.length" @click="removeFilters">
+						{{ t('Remove filters') }}
+					</NcButton>
+				</template>
 			</NcEmptyContent>
 
 			<div ref="sentinel" class="search__more">
@@ -139,15 +148,17 @@ import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
+import FilterChips from '../components/FilterChips.vue'
 import LensSearch from '../components/LensSearch.vue'
 import MediaBrowser from '../components/MediaBrowser.vue'
 import TimelineView from './TimelineView.vue'
 import { errorMessage, faceUrl, getTags, search, thumbnailUrl } from '../api.js'
 import { useInfiniteScroll } from '../composables/useInfiniteScroll.js'
-import { t } from '../l10n.js'
+import { n, t } from '../l10n.js'
 import { peopleState } from '../people.js'
 import { userPrefs } from '../prefs.js'
 import { href, navigate, replaceQuery, route } from '../router.js'
+import { filtersFromQuery, filtersToQuery, hasFilters, noFilters } from '../searchFilters.js'
 
 const props = defineProps({
 	/** Fixed person (PersonView); hides the person filter. */
@@ -168,6 +179,9 @@ const personId = ref(props.person || route.query.person || '')
 /** Collaborative tag to narrow to; alone it lists all its pictures. */
 const tagId = ref(route.query.tag || '')
 const tagOptions = ref([])
+/** Date, place, favourites, colour */
+const filters = ref(filtersFromQuery(route.query))
+const chips = ref(null)
 const items = ref([])
 const nextPage = ref(null)
 const loading = ref(false)
@@ -190,9 +204,9 @@ const peopleOptions = computed(() => props.people.filter((p) => p.name))
 /** The words of the search shown now (the field may hold a newer, not yet searched text) */
 const runQ = ref(q.value.trim())
 /** A person's page without words: their timeline instead of a date-ordered list */
-const personTimeline = computed(() => !!props.person && runQ.value === '' && !similar.value && !tagId.value)
+const personTimeline = computed(() => !!props.person && runQ.value === '' && !similar.value && !tagId.value && !hasFilters(filters.value))
 
-const idle = computed(() => !q.value.trim() && !personId.value && !similar.value && !tagId.value)
+const idle = computed(() => !q.value.trim() && !personId.value && !similar.value && !tagId.value && !hasFilters(filters.value))
 /** Named people, the most pictured first */
 const faces = computed(() => peopleOptions.value.filter((p) => !p.hidden).toSorted((a, b) => (b.count ?? 0) - (a.count ?? 0)).slice(0, 24))
 /** The person filter shows the picked person, or the one recognized in the text ("Tara coffee"). */
@@ -241,21 +255,34 @@ const listedPerson = computed(() => {
 	return { id, name: p?.name || resolved.value?.name || '' }
 })
 
-/** Without text or picture to rank by, results come by date. */
-const byDate = computed(() => !(q.value.trim() && !similar.value))
+/** Is there a text or a picture to rank by? */
+const ranked = computed(() => !!similar.value || !!(resolved.value ? resolved.value.rest : runQ.value).trim())
 
 /** The words the results are ranked by (without a recognized person): "Sensitive up to here" saves them */
-const sensitiveTerm = computed(() => similar.value ? '' : (resolved.value ? resolved.value.rest : runQ.value).trim())
+const sensitiveTerm = computed(() => similar.value || filters.value.color ? '' : (resolved.value ? resolved.value.rest : runQ.value).trim())
 
 const status = computed(() => {
 	if (!searched.value || !items.value.length) {
 		return ''
 	}
 	const count = items.value.length + (nextPage.value ? '+' : '')
-	return byDate.value
-		? t('{count} results, newest first', { count })
-		: t('{count} results, best first', { count })
+	// "1+" is more than one
+	const many = nextPage.value ? 2 : items.value.length
+	if (ranked.value) {
+		return n('{count} result, best first', '{count} results, best first', many, { count })
+	}
+	return filters.value.color
+		? n('{count} result, by color', '{count} results, by color', many, { count })
+		: n('{count} result, newest first', '{count} results, newest first', many, { count })
 })
+
+/** Everything that narrows the search, in words */
+const activeFilters = computed(() => [
+	type.value ? typeOptions.find((o) => o.value === type.value)?.label : '',
+	props.person ? '' : (personId.value ? listedPerson.value?.name : ''),
+	tagId.value ? tagOption.value?.name : '',
+	...(chips.value?.labels ?? []),
+].filter(Boolean))
 
 const emptyState = computed(() => {
 	if (loading.value) {
@@ -267,11 +294,63 @@ const emptyState = computed(() => {
 	if (idle.value) {
 		return faces.value.length ? null : { name: t('Search photos by content'), description: t('Describe what should be in the picture, or pick a person or a tag.'), icon: mdiImageSearchOutline }
 	}
-	if (searched.value && !items.value.length) {
-		return { name: t('Nothing found'), description: '', icon: mdiImageOffOutline }
+	// With more pages to look through, nothing is decided yet
+	if (searched.value && !items.value.length && !nextPage.value) {
+		const description = activeFilters.value.length ? t('With these filters: {filters}', { filters: activeFilters.value.join(', ') }) : ''
+		return { name: t('Nothing found'), description, icon: mdiImageOffOutline }
 	}
 	return null
 })
+
+/** The query of the address for what is shown */
+function stateQuery() {
+	const narrow = { type: type.value, tag: tagId.value, ...filtersToQuery(filters.value) }
+	if (similar.value) {
+		return { similar: similar.value.id, name: similar.value.name, ...narrow }
+	}
+	if (!props.person) {
+		return { q: q.value.trim(), person: personId.value, ...narrow }
+	}
+	return { q: q.value.trim(), ...narrow, at: q.value.trim() || hasFilters(filters.value) ? undefined : (route.query.at || undefined) }
+}
+
+function setFilters(part) {
+	filters.value = { ...filters.value, ...part }
+	run(true)
+}
+
+function removeFilters() {
+	type.value = ''
+	tagId.value = ''
+	if (!props.person) {
+		personId.value = ''
+	}
+	filters.value = noFilters()
+	run(true)
+}
+
+function retry() {
+	error.value = ''
+	run(!items.value.length)
+}
+
+/** Back and forward between two searches: the view stays, so take over the address. */
+function onHistory() {
+	if (route.name !== (props.person ? 'person' : 'search') || (props.person && route.id !== props.person)) {
+		return
+	}
+	const set = (query) => JSON.stringify(Object.entries(query).filter(([, v]) => v).sort())
+	if (set(route.query) === set(stateQuery())) {
+		return
+	}
+	q.value = route.query.q || ''
+	type.value = route.query.type ?? (userPrefs.show_videos ? '' : 'IMAGE')
+	personId.value = props.person || route.query.person || ''
+	tagId.value = route.query.tag || ''
+	similar.value = route.query.similar ? { id: route.query.similar, name: route.query.name || '' } : null
+	filters.value = filtersFromQuery(route.query)
+	run(true)
+}
 
 /**
  * @param {boolean} reset start a new search
@@ -292,17 +371,11 @@ async function run(reset, asText = false) {
 		error.value = ''
 		lastQ = similar.value ? null : q.value.trim()
 		runQ.value = q.value.trim()
-		if (similar.value) {
-			replaceQuery({ similar: similar.value.id, name: similar.value.name, type: type.value, tag: tagId.value })
-		} else if (!props.person) {
-			replaceQuery({ q: q.value.trim(), type: type.value, person: personId.value, tag: tagId.value })
-		} else {
-			replaceQuery({ q: q.value.trim(), type: type.value, tag: tagId.value, at: q.value.trim() ? undefined : (route.query.at || undefined) })
-		}
+		replaceQuery(stateQuery())
 	} else if (controller || !nextPage.value) {
 		return
 	}
-	if (!q.value.trim() && !personId.value && !similar.value && !tagId.value) {
+	if (idle.value) {
 		return
 	}
 	if (personTimeline.value) {
@@ -313,8 +386,8 @@ async function run(reset, asText = false) {
 	loading.value = true
 	try {
 		const res = await search(similar.value
-			? { similar: similar.value.id, page: nextPage.value, type: type.value, tag: tagId.value, seen: items.value.length }
-			: { q: q.value.trim(), page: nextPage.value, person: personId.value, type: type.value, literal: literal.value, tag: tagId.value, seen: items.value.length }, ctrl.signal)
+			? { similar: similar.value.id, page: nextPage.value, type: type.value, tag: tagId.value, seen: items.value.length, filters: filtersToQuery(filters.value) }
+			: { q: q.value.trim(), page: nextPage.value, person: personId.value, type: type.value, literal: literal.value, tag: tagId.value, seen: items.value.length, filters: filtersToQuery(filters.value) }, ctrl.signal)
 		if (ctrl !== controller) {
 			return
 		}
@@ -375,6 +448,8 @@ watch(() => props.person, (p) => {
 })
 
 onMounted(async () => {
+	// After the router's own listener, which has read the address by then
+	window.addEventListener('popstate', onHistory)
 	run(true)
 	try {
 		tagOptions.value = await getTags(true)
@@ -382,7 +457,10 @@ onMounted(async () => {
 		// no tag filter then; the search itself works without it
 	}
 })
-onBeforeUnmount(() => controller?.abort())
+onBeforeUnmount(() => {
+	window.removeEventListener('popstate', onHistory)
+	controller?.abort()
+})
 </script>
 
 <style scoped lang="scss">
@@ -423,6 +501,7 @@ onBeforeUnmount(() => controller?.abort())
 
 	&__types {
 		display: flex;
+		flex: 0 0 auto;
 		gap: 6px;
 	}
 
@@ -531,6 +610,16 @@ onBeforeUnmount(() => controller?.abort())
 
 @media (max-width: 600px) {
 	.search {
+		&__filters {
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			padding-block: 3px;
+
+			:deep(.v-select) {
+				flex: 0 0 auto;
+			}
+		}
+
 		&__query, &__filters, &__people, &__status, &__similar, &__person-field {
 			margin-inline: 16px;
 		}

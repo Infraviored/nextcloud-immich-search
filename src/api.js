@@ -38,9 +38,15 @@ export const trashUrl = () => generateUrl('/apps/files/trashbin')
 export const previewUrl = (fileId) => generateUrl('/core/preview?fileId={fileId}&x=256&y=256&a=1&mimeFallback=true', { fileId })
 
 // seen: results already loaded; with a filter set (tag, only sensitive) the server stops once all are found
-export async function search({ q = '', page = 1, person = '', type = '', literal = false, similar = '', tag = '', seen = 0 }, signal) {
-	const { data } = await axios.get(url('/api/search'), { params: { q, page, person, type, literal: literal ? 1 : 0, similar, tag, seen }, signal })
+// filters: after, before, place, favorites, color, colorWeight (searchFilters.js), only those set
+export async function search({ q = '', page = 1, person = '', type = '', literal = false, similar = '', tag = '', seen = 0, filters = {} }, signal) {
+	const { data } = await axios.get(url('/api/search'), { params: { q, page, person, type, literal: literal ? 1 : 0, similar, tag, seen, ...filters }, signal })
 	return data
+}
+
+/** Where the user's pictures were taken: [{key, name, count}] */
+export async function places() {
+	return (await axios.get(url('/api/places'))).data
 }
 
 let lastWarm = 0
