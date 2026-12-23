@@ -3,6 +3,11 @@
 All notable changes. Format: [Keep a Changelog](https://keepachangelog.com/), versions follow
 `appinfo/info.xml`.
 
+## [4.15.2] - 2026-12-23
+
+### Changed
+- On phones the filters that are set stand first in the row, so they are always in sight.
+
 ## [4.15.1] - 2026-12-23
 
 ### Fixed

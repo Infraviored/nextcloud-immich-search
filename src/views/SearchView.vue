@@ -22,7 +22,7 @@
 		<h2 v-else-if="q.trim() && !similar" class="search__query g-display" :class="{ 'search__query--long': q.trim().length > 28 }">
 			{{ q.trim() }}
 		</h2>
-		<div class="search__filters">
+		<div ref="filterRow" class="search__filters">
 			<slot name="filters" />
 			<NcSelect
 				v-if="!person"
@@ -182,6 +182,7 @@ const tagOptions = ref([])
 /** Date, place, favourites, colour */
 const filters = ref(filtersFromQuery(route.query))
 const chips = ref(null)
+const filterRow = ref(null)
 const items = ref([])
 const nextPage = ref(null)
 const loading = ref(false)
@@ -316,6 +317,8 @@ function stateQuery() {
 
 function setFilters(part) {
 	filters.value = { ...filters.value, ...part }
+	// On a phone the row scrolls and what is set stands first
+	filterRow.value?.scrollTo?.({ left: 0 })
 	run(true)
 }
 
@@ -617,6 +620,11 @@ onBeforeUnmount(() => {
 
 			:deep(.v-select) {
 				flex: 0 0 auto;
+			}
+
+			// A set filter must not hide beyond the edge
+			:deep(.filter-chip--on) {
+				order: -1;
 			}
 		}
 
