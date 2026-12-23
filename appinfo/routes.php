@@ -26,6 +26,8 @@ return [
 		['name' => 'api#thumbnail',       'url' => '/api/assets/{id}/thumbnail', 'verb' => 'GET'],
 		['name' => 'api#assetForFile', 'url' => '/api/files/{fileId}/asset', 'verb' => 'GET'],
 
+		['name' => 'info#get', 'url' => '/api/files/{fileId}/info', 'verb' => 'GET'],
+
 		['name' => 'browse#timeline', 'url' => '/api/timeline', 'verb' => 'GET'],
 		['name' => 'browse#memories', 'url' => '/api/memories', 'verb' => 'GET'],
 		['name' => 'browse#duplicates', 'url' => '/api/duplicates', 'verb' => 'GET'],
